@@ -1,4 +1,4 @@
-package com.affiliatelink.security.registration;
+package com.affiliatelink.security.credentials;
 
 public enum Role {
 

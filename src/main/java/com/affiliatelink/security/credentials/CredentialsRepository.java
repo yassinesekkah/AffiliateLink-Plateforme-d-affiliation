@@ -1,4 +1,4 @@
-package com.affiliatelink.security.registration;
+package com.affiliatelink.security.credentials;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
