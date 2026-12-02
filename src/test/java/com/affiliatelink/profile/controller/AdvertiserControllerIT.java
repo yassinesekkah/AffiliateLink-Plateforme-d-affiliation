@@ -3,9 +3,11 @@ package com.affiliatelink.profile.controller;
 import com.affiliatelink.common.exception.EmailAlreadyExistsException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.profile.dto.AdvertierResponse;
-import com.affiliatelink.profile.dto.AdvertiserRequest;
 import com.affiliatelink.profile.entity.AccountStatus;
 import com.affiliatelink.profile.service.AdvertiserService;
+import com.affiliatelink.security.registration.controller.RegistrationController;
+import com.affiliatelink.security.registration.dto.AdvertiserRegistrationRequest;
+import com.affiliatelink.security.registration.service.RegistrationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -25,7 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(AdvertiserController.class)
+@WebMvcTest({AdvertiserController.class, RegistrationController.class})
 class AdvertiserControllerIT {
 
     @Autowired
@@ -34,20 +36,24 @@ class AdvertiserControllerIT {
     @MockitoBean
     AdvertiserService advertiserService;
 
+    @MockitoBean
+    RegistrationService registrationService;
+
     @Test
     void createAdvertiserShouldReturn201() throws Exception {
         // Given
         String json = """
                 {
                     "email": "test@gmail.com",
+                    "password": "test-password-123",
                     "companyName": "Test Company",
                     "sector": "Tech",
                     "website": "https://example.com"
                 }
                 """;
 
-        AdvertiserRequest request = new AdvertiserRequest(
-                "test@gmail.com", "Test Company", "Tech", "https://example.com"
+        AdvertiserRegistrationRequest request = new AdvertiserRegistrationRequest(
+                "test@gmail.com", "test-password-123", "Test Company", "Tech", "https://example.com"
         );
 
         AdvertierResponse response = new AdvertierResponse(
@@ -56,7 +62,7 @@ class AdvertiserControllerIT {
                 LocalDateTime.of(2026, 11, 10, 10, 0)
         );
 
-        when(advertiserService.createAdvertiser(request)).thenReturn(response);
+        when(registrationService.registerAdvertiser(request)).thenReturn(response);
 
         // When / Then
         mockMvc.perform(post("/api/advertisers")
@@ -68,7 +74,7 @@ class AdvertiserControllerIT {
                 .andExpect(jsonPath("$.companyName").value("Test Company"))
                 .andExpect(jsonPath("$.status").value("PENDING"));
 
-        verify(advertiserService).createAdvertiser(request);
+        verify(registrationService).registerAdvertiser(request);
     }
 
     @Test
@@ -77,6 +83,7 @@ class AdvertiserControllerIT {
         String json = """
                 {
                     "email": "email-invalide",
+                    "password": "test-password-123",
                     "companyName": "Test Company",
                     "sector": "Tech",
                     "website": "https://example.com"
@@ -95,7 +102,7 @@ class AdvertiserControllerIT {
                 .andExpect(jsonPath("$.instance").value("/api/advertisers"))
                 .andExpect(jsonPath("$.errors.email").isNotEmpty());
 
-        verifyNoInteractions(advertiserService);
+        verifyNoInteractions(registrationService);
     }
 
     @Test
@@ -104,15 +111,16 @@ class AdvertiserControllerIT {
         String json = """
                 {
                     "email": "test@gmail.com",
+                    "password": "test-password-123",
                     "companyName": "Test Company",
                     "sector": "Tech",
                     "website": "https://example.com"
                 }
                 """;
-        AdvertiserRequest request = new AdvertiserRequest(
-                "test@gmail.com", "Test Company", "Tech", "https://example.com"
+        AdvertiserRegistrationRequest request = new AdvertiserRegistrationRequest(
+                "test@gmail.com", "test-password-123", "Test Company", "Tech", "https://example.com"
         );
-        when(advertiserService.createAdvertiser(request))
+        when(registrationService.registerAdvertiser(request))
                 .thenThrow(new EmailAlreadyExistsException("Email deja utilise"));
 
         // When / Then
@@ -126,7 +134,7 @@ class AdvertiserControllerIT {
                 .andExpect(jsonPath("$.detail").value("Email deja utilise"))
                 .andExpect(jsonPath("$.instance").value("/api/advertisers"));
 
-        verify(advertiserService).createAdvertiser(request);
+        verify(registrationService).registerAdvertiser(request);
     }
 
     @Test

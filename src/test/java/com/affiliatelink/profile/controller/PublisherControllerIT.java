@@ -3,10 +3,12 @@ package com.affiliatelink.profile.controller;
 import com.affiliatelink.common.exception.EmailAlreadyExistsException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.profile.Niche;
-import com.affiliatelink.profile.dto.CreatePublisherRequest;
 import com.affiliatelink.profile.dto.CreatePublisherResponse;
 import com.affiliatelink.profile.entity.AccountStatus;
 import com.affiliatelink.profile.service.PublisherService;
+import com.affiliatelink.security.registration.controller.RegistrationController;
+import com.affiliatelink.security.registration.dto.PublisherRegistrationRequest;
+import com.affiliatelink.security.registration.service.RegistrationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -26,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(PublisherController.class)
+@WebMvcTest({PublisherController.class, RegistrationController.class})
 class PublisherControllerIT {
 
     @Autowired
@@ -35,12 +37,16 @@ class PublisherControllerIT {
     @MockitoBean
     PublisherService publisherService;
 
+    @MockitoBean
+    RegistrationService registrationService;
+
     @Test
     void createPublisherShouldReturn201() throws Exception {
         // Given
         String json = """
                 {
                     "email": "publisher@test.com",
+                    "password": "test-password-123",
                     "firstName": "First",
                     "lastName": "Last",
                     "niche": "GAMING",
@@ -48,8 +54,8 @@ class PublisherControllerIT {
                     "country": "Morocco"
                 }
                 """;
-        CreatePublisherRequest request = new CreatePublisherRequest(
-                "publisher@test.com", "First", "Last", Niche.GAMING,
+        PublisherRegistrationRequest request = new PublisherRegistrationRequest(
+                "publisher@test.com", "test-password-123", "First", "Last", Niche.GAMING,
                 "Gaming creator", "Morocco"
         );
         CreatePublisherResponse response = new CreatePublisherResponse(
@@ -57,7 +63,7 @@ class PublisherControllerIT {
                 "Gaming creator", "Morocco", AccountStatus.PENDING,
                 LocalDateTime.of(2026, 11, 11, 10, 0)
         );
-        when(publisherService.createPublisher(request)).thenReturn(response);
+        when(registrationService.registerPublisher(request)).thenReturn(response);
 
         // When / Then
         mockMvc.perform(post("/api/publishers")
@@ -73,7 +79,7 @@ class PublisherControllerIT {
                 .andExpect(jsonPath("$.country").value("Morocco"))
                 .andExpect(jsonPath("$.status").value("PENDING"));
 
-        verify(publisherService).createPublisher(request);
+        verify(registrationService).registerPublisher(request);
     }
 
     @Test
@@ -82,6 +88,7 @@ class PublisherControllerIT {
         String json = """
                 {
                     "email": "email-invalide",
+                    "password": "test-password-123",
                     "firstName": "First",
                     "lastName": "Last",
                     "niche": "GAMING"
@@ -100,7 +107,7 @@ class PublisherControllerIT {
                 .andExpect(jsonPath("$.instance").value("/api/publishers"))
                 .andExpect(jsonPath("$.errors.email").isNotEmpty());
 
-        verifyNoInteractions(publisherService);
+        verifyNoInteractions(registrationService);
     }
 
     @Test
@@ -109,6 +116,7 @@ class PublisherControllerIT {
         String json = """
                 {
                     "email": "publisher@test.com",
+                    "password": "test-password-123",
                     "firstName": "First",
                     "lastName": "Last"
                 }
@@ -126,7 +134,7 @@ class PublisherControllerIT {
                 .andExpect(jsonPath("$.instance").value("/api/publishers"))
                 .andExpect(jsonPath("$.errors.niche").isNotEmpty());
 
-        verifyNoInteractions(publisherService);
+        verifyNoInteractions(registrationService);
     }
 
     @Test
@@ -135,15 +143,16 @@ class PublisherControllerIT {
         String json = """
                 {
                     "email": "publisher@test.com",
+                    "password": "test-password-123",
                     "firstName": "First",
                     "lastName": "Last",
                     "niche": "GAMING"
                 }
                 """;
-        CreatePublisherRequest request = new CreatePublisherRequest(
-                "publisher@test.com", "First", "Last", Niche.GAMING, null, null
+        PublisherRegistrationRequest request = new PublisherRegistrationRequest(
+                "publisher@test.com", "test-password-123", "First", "Last", Niche.GAMING, null, null
         );
-        when(publisherService.createPublisher(request))
+        when(registrationService.registerPublisher(request))
                 .thenThrow(new EmailAlreadyExistsException("Email deja utilise"));
 
         // When / Then
@@ -157,7 +166,7 @@ class PublisherControllerIT {
                 .andExpect(jsonPath("$.detail").value("Email deja utilise"))
                 .andExpect(jsonPath("$.instance").value("/api/publishers"));
 
-        verify(publisherService).createPublisher(request);
+        verify(registrationService).registerPublisher(request);
     }
 
     @Test

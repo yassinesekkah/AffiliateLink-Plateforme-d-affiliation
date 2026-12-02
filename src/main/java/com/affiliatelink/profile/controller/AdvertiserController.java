@@ -19,14 +19,14 @@ public class AdvertiserController {
         this.advertiserService = advertiserService;
     }
 
-    @PostMapping("/api/advertisers")
-    public ResponseEntity<AdvertierResponse> createAdvertiser (@Valid @RequestBody AdvertiserRequest request){
-
-        AdvertierResponse response = advertiserService.createAdvertiser(request);
-
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(response);
-    }
+//    @PostMapping("/api/advertisers")
+//    public ResponseEntity<AdvertierResponse> createAdvertiser (@Valid @RequestBody AdvertiserRequest request){
+//
+//        AdvertierResponse response = advertiserService.createAdvertiser(request);
+//
+//        return ResponseEntity.status(HttpStatus.CREATED)
+//                .body(response);
+//    }
 
     @GetMapping("/api/advertisers")
     public ResponseEntity<List<AdvertierResponse>> findAll(){

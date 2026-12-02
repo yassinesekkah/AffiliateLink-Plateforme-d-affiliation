@@ -6,7 +6,9 @@ import com.affiliatelink.offer.entity.Tag;
 import com.affiliatelink.offer.mapper.OfferMapperImpl;
 import com.affiliatelink.offer.service.OfferService;
 import com.affiliatelink.profile.Niche;
+import com.affiliatelink.profile.service.AdvertiserService;
 import com.affiliatelink.profile.service.ProfileApiImpl;
+import com.affiliatelink.profile.service.PublisherService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,7 +37,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
 // Exercise the actual Specifications built by OfferService, with real dependencies.
-@Import({OfferService.class, OfferMapperImpl.class, ProfileApiImpl.class})
+@Import({OfferService.class, OfferMapperImpl.class, ProfileApiImpl.class,
+        AdvertiserService.class, PublisherService.class})
 @Testcontainers
 class OfferRepositoryIT {
     @Container

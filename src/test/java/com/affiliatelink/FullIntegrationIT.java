@@ -3,14 +3,18 @@ package com.affiliatelink;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -19,26 +23,32 @@ import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = "spring.docker.compose.enabled=false")
-@AutoConfigureMockMvc
 @Testcontainers
 class FullIntegrationIT {
+    private static final String TEST_PASSWORD = "registration-test-password";
+
     @Container
     @ServiceConnection
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17")
             .withDatabaseName("affiliatelink_full_test").withUsername("test").withPassword("test");
 
-    @Autowired MockMvc mockMvc;
+    @Autowired WebApplicationContext webContext;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PasswordEncoder passwordEncoder;
+    MockMvc mockMvc;
 
     @BeforeEach
     void cleanDatabase() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(webContext).apply(springSecurity()).build();
         // All HTTP requests commit normally; reset only the disposable test database.
         jdbc.execute("TRUNCATE TABLE offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
-                + "profile_publishers, profile_advertisers, profile_profiles RESTART IDENTITY CASCADE");
+                + "security_credentials, profile_publishers, profile_advertisers, profile_profiles RESTART IDENTITY CASCADE");
     }
 
     @Test
@@ -46,7 +56,7 @@ class FullIntegrationIT {
         // Given / When
         long id = createAdvertiser("register@example.com");
         // Then
-        mockMvc.perform(get("/api/advertisers/{id}", id))
+        mockMvc.perform(get("/api/advertisers/{id}", id).with(user("integration-user")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id))
                 .andExpect(jsonPath("$.email").value("register@example.com"))
@@ -54,6 +64,88 @@ class FullIntegrationIT {
                 .andExpect(jsonPath("$.status").value("PENDING"));
         assertThat(jdbc.queryForObject("SELECT status FROM profile_profiles WHERE id = ?", String.class, id))
                 .isEqualTo("PENDING");
+        assertCredentials(id, "ADVERTISER");
+    }
+
+    @Test
+    void publisherRegistrationShouldPersistPendingProfileAndHashedCredentials() throws Exception {
+        long id = id(mockMvc.perform(post("/api/publishers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"publisher@example.com","password":"%s","firstName":"Test",
+                                 "lastName":"Publisher","niche":"GAMING"}
+                                """.formatted(TEST_PASSWORD)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist()));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM profile_profiles WHERE id = ?", String.class, id))
+                .isEqualTo("PENDING");
+        assertCredentials(id, "PUBLISHER");
+    }
+
+    @Test
+    void registrationWithoutPasswordShouldReturn400ForBothRoles() throws Exception {
+        mockMvc.perform(post("/api/advertisers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"advertiser@example.com","companyName":"Test Company"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.password").exists());
+        mockMvc.perform(post("/api/publishers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"publisher@example.com","firstName":"Test",
+                                 "lastName":"Publisher","niche":"GAMING"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.password").exists());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM profile_profiles", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_credentials", Long.class)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"aa", "\u00e9"})
+    void registrationShouldRejectPasswordsExceeding72Utf8Bytes(String suffix) throws Exception {
+        String password = "a".repeat(71) + suffix;
+        mockMvc.perform(post("/api/advertisers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"advertiser@example.com","password":"%s","companyName":"Test Company"}
+                                """.formatted(password)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.passwordWithinBcryptLimit").exists());
+        mockMvc.perform(post("/api/publishers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"publisher@example.com","password":"%s","firstName":"Test",
+                                 "lastName":"Publisher","niche":"GAMING"}
+                                """.formatted(password)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.passwordWithinBcryptLimit").exists());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM profile_profiles", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_credentials", Long.class)).isZero();
+    }
+
+    @Test
+    void registrationShouldAcceptPasswordOfExactly72Utf8Bytes() throws Exception {
+        String password = "a".repeat(70) + "\u00e9";
+        mockMvc.perform(post("/api/advertisers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"boundary-advertiser@example.com","password":"%s","companyName":"Test Company"}
+                                """.formatted(password)))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/publishers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"boundary-publisher@example.com","password":"%s","firstName":"Test",
+                                 "lastName":"Publisher","niche":"GAMING"}
+                                """.formatted(password)))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void profileConsultationShouldRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/advertisers"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -71,6 +163,7 @@ class FullIntegrationIT {
                 .andExpect(jsonPath("$.instance").value("/api/advertisers"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM profile_profiles", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM profile_advertisers", Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_credentials", Long.class)).isEqualTo(1);
     }
 
     @Test
@@ -90,7 +183,7 @@ class FullIntegrationIT {
         changeCampaignStatus(second, "ACTIVE");
         assertThat(campaignStatus(first)).isEqualTo("PAUSED");
         assertThat(campaignStatus(second)).isEqualTo("ACTIVE");
-        mockMvc.perform(get("/api/campaigns").param("status", "ACTIVE"))
+        mockMvc.perform(get("/api/campaigns").with(user("integration-user")).param("status", "ACTIVE"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(second));
@@ -144,20 +237,34 @@ class FullIntegrationIT {
         });
         assertThat(campaignStatus(draft)).isEqualTo("DRAFT");
         assertThat(campaignStatus(otherActive)).isEqualTo("ACTIVE");
-        mockMvc.perform(get("/api/advertisers/{id}", target))
+        mockMvc.perform(get("/api/advertisers/{id}", target).with(user("integration-user")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUSPENDED"));
     }
 
     private long createAdvertiser(String email) throws Exception {
         return id(mockMvc.perform(post("/api/advertisers").contentType(MediaType.APPLICATION_JSON)
                 .content(advertiserJson(email))).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PENDING")));
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist()));
+    }
+
+    private void assertCredentials(long profileId, String role) {
+        assertThat(jdbc.queryForObject("SELECT role FROM security_credentials WHERE profile_id = ?",
+                String.class, profileId)).isEqualTo(role);
+        String hash = jdbc.queryForObject("SELECT password_hash FROM security_credentials WHERE profile_id = ?",
+                String.class, profileId);
+        assertThat(hash).isNotEqualTo(TEST_PASSWORD);
+        assertThat(passwordEncoder.matches(TEST_PASSWORD, hash)).isTrue();
     }
 
     private String advertiserJson(String email) {
         return """
-                {"email":"%s","companyName":"Test Company","sector":"Tech","website":"https://example.com"}
-                """.formatted(email);
+                {"email":"%s","password":"%s","companyName":"Test Company","sector":"Tech",
+                 "website":"https://example.com"}
+                """.formatted(email, TEST_PASSWORD);
     }
 
     private long activeAdvertiser(String email) throws Exception {
@@ -167,19 +274,22 @@ class FullIntegrationIT {
     }
 
     private void changeProfileStatus(long id, String newStatus) throws Exception {
-        mockMvc.perform(patch("/api/admin/profiles/{id}/status", id).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(patch("/api/admin/profiles/{id}/status", id).with(user("integration-user"))
+                .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"" + newStatus + "\"}")).andExpect(status().isNoContent());
     }
 
     private long createOffer(long advertiserId, String title, String niche) throws Exception {
-        return id(mockMvc.perform(post("/api/offres").contentType(MediaType.APPLICATION_JSON).content("""
+        return id(mockMvc.perform(post("/api/offres").with(user("integration-user"))
+                .contentType(MediaType.APPLICATION_JSON).content("""
                 {"advertiserId":%d,"title":"%s","description":"Description",
                  "landingUrl":"https://example.com","niche":"%s","tags":[" Featured "]}
                 """.formatted(advertiserId, title, niche))).andExpect(status().isCreated()));
     }
 
     private long createCampaign(long offerId, String name) throws Exception {
-        return id(mockMvc.perform(post("/api/offres/{id}/campaigns", offerId).contentType(MediaType.APPLICATION_JSON)
+        return id(mockMvc.perform(post("/api/offres/{id}/campaigns", offerId).with(user("integration-user"))
+                .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"name":"%s","startDate":"2030-01-01","endDate":"2030-02-01",
                          "budget":1000,"payoutModel":"CPC","payoutValue":2}
@@ -187,7 +297,8 @@ class FullIntegrationIT {
     }
 
     private void changeCampaignStatus(long id, String newStatus) throws Exception {
-        mockMvc.perform(patch("/api/campaigns/{id}/status", id).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(patch("/api/campaigns/{id}/status", id).with(user("integration-user"))
+                .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"" + newStatus + "\"}")).andExpect(status().isNoContent());
     }
 
@@ -196,7 +307,8 @@ class FullIntegrationIT {
     }
 
     private ResultActions searchPage(long advertiserId, int page) throws Exception {
-        return mockMvc.perform(get("/api/offres").param("advertiserId", Long.toString(advertiserId))
+        return mockMvc.perform(get("/api/offres").with(user("integration-user"))
+                        .param("advertiserId", Long.toString(advertiserId))
                         .param("niche", "GAMING").param("tag", " FEATURED ").param("keyword", " gaming ")
                         .param("page", Integer.toString(page)).param("size", "1").param("sort", "title,asc"))
                 .andExpect(status().isOk());
