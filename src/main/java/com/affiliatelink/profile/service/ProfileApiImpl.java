@@ -1,5 +1,7 @@
 package com.affiliatelink.profile.service;
 
+import com.affiliatelink.common.exception.ResourceNotFoundException;
+import com.affiliatelink.profile.AccountForLogin;
 import com.affiliatelink.profile.AdvertiserVerification;
 import com.affiliatelink.profile.ProfileApi;
 import com.affiliatelink.profile.dto.AdvertierResponse;
@@ -8,7 +10,9 @@ import com.affiliatelink.profile.dto.CreatePublisherRequest;
 import com.affiliatelink.profile.dto.CreatePublisherResponse;
 import com.affiliatelink.profile.entity.AccountStatus;
 import com.affiliatelink.profile.entity.Advertiser;
+import com.affiliatelink.profile.entity.Profile;
 import com.affiliatelink.profile.repository.AdvertiserRepository;
+import com.affiliatelink.profile.repository.ProfileRepository;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
@@ -19,11 +23,13 @@ public class ProfileApiImpl implements ProfileApi {
     private final AdvertiserRepository advertiserRepository;
     private final AdvertiserService advertiserService;
     private final PublisherService publisherService;
+    private final ProfileRepository profileRepository;
 
-    public ProfileApiImpl(AdvertiserRepository advertiserRepository, AdvertiserService advertiserService, PublisherService publisherService) {
+    public ProfileApiImpl(AdvertiserRepository advertiserRepository, AdvertiserService advertiserService, PublisherService publisherService, ProfileRepository profileRepository) {
         this.advertiserRepository = advertiserRepository;
         this.advertiserService = advertiserService;
         this.publisherService = publisherService;
+        this.profileRepository = profileRepository;
     }
 
     @Override
@@ -49,5 +55,22 @@ public class ProfileApiImpl implements ProfileApi {
     @Override
     public CreatePublisherResponse registerPublisher(CreatePublisherRequest request) {
         return publisherService.createPublisher(request);
+    }
+
+    @Override
+    public Optional<AccountForLogin> findAccountByEmail(String email) {
+        return profileRepository.findByEmail(email)
+                .map(p -> new AccountForLogin(
+                        p.getId(),
+                        p.getEmail(),
+                        p.getStatus() == AccountStatus.ACTIVE
+                ));
+    }
+
+    @Override
+    public boolean isAccountActive(Long profileId) {
+        return profileRepository.findById(profileId)
+                .map(profile -> profile.getStatus() == AccountStatus.ACTIVE)
+                .orElse(false);
     }
 }
