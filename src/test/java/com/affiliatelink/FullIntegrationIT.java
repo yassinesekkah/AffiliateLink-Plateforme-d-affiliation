@@ -1,6 +1,8 @@
 package com.affiliatelink;
 
 import com.jayway.jsonpath.JsonPath;
+import com.affiliatelink.security.refresh.RefreshTokenService;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,15 +22,24 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Duration;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Value;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = "spring.docker.compose.enabled=false")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"spring.docker.compose.enabled=false", "server.address=127.0.0.1"})
 @Testcontainers
 class FullIntegrationIT {
     private static final String TEST_PASSWORD = "registration-test-password";
@@ -41,6 +52,9 @@ class FullIntegrationIT {
     @Autowired WebApplicationContext webContext;
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwordEncoder;
+    @Autowired RefreshTokenService refreshTokens;
+    @Value("${local.server.port}") int port;
+    private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     MockMvc mockMvc;
 
     @BeforeEach
@@ -49,6 +63,88 @@ class FullIntegrationIT {
         // All HTTP requests commit normally; reset only the disposable test database.
         jdbc.execute("TRUNCATE TABLE offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
                 + "security_credentials, profile_publishers, profile_advertisers, profile_profiles RESTART IDENTITY CASCADE");
+    }
+
+    @Test
+    void expiredRefreshTokenIsRefusedOverHttp() throws Exception {
+        String email = "expired@example.test";
+        long id = activeAdvertiser(email);
+        var request = refreshRequest(loginRefreshToken(email));
+        assertThat(jdbc.update("UPDATE security_refresh_sessions SET expires_at = now() - interval '1 minute' WHERE profile_id = ?", id))
+                .isEqualTo(1);
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertRefreshRefused(response);
+    }
+
+    @Test
+    void concurrentRefreshRequestsRotateTheSameTokenOnlyOnce() throws Exception {
+        String email = "concurrent@example.test";
+        long id = activeAdvertiser(email);
+        String original = loginRefreshToken(email);
+        var request = refreshRequest(original);
+        var first = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        var second = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        var responses = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
+        assertThat(responses).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 401);
+        for (var response : responses) {
+            if (response.statusCode() == 401) {
+                assertRefreshRefused(response);
+                continue;
+            }
+            String access = JsonPath.read(response.body(), "$.accessToken");
+            String replacement = JsonPath.read(response.body(), "$.refreshToken");
+            assertThat(replacement).isNotBlank().isNotEqualTo(original);
+            var protectedRequest = HttpRequest.newBuilder(localUri("/api/advertisers/" + id))
+                    .header("Authorization", "Bearer " + access).GET().build();
+            assertThat(client.send(protectedRequest, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            assertThat(client.send(refreshRequest(replacement), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+        }
+    }
+
+    private String loginRefreshToken(String email) throws Exception {
+        var request = jsonPost("/api/auth/login", """
+                {"email":"%s","password":"%s"}
+                """.formatted(email, TEST_PASSWORD));
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return JsonPath.read(response.body(), "$.refreshToken");
+    }
+
+    private void assertRefreshRefused(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(response.headers().firstValue("Content-Type").orElse("")).startsWith("application/problem+json");
+        assertThat(JsonPath.<Integer>read(response.body(), "$.status")).isEqualTo(401);
+        assertThat(JsonPath.<String>read(response.body(), "$.detail")).isEqualTo("Renouvellement refusé");
+    }
+
+    private HttpRequest refreshRequest(String token) {
+        return jsonPost("/api/auth/refresh", """
+                {"refreshToken":"%s"}
+                """.formatted(token));
+    }
+
+    private HttpRequest jsonPost(String path, String json) {
+        return HttpRequest.newBuilder(localUri(path)).timeout(Duration.ofSeconds(15))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json)).build();
+    }
+
+    private URI localUri(String path) {
+        return URI.create("http://127.0.0.1:" + port + path);
+    }
+
+    @Test
+    void rotatingRefreshTokenPersistsReplacementAndRejectsReplay() throws Exception {
+        long id = activeAdvertiser("rotation@example.test");
+        String original = refreshTokens.issueFor(id);
+        var first = refreshTokens.refresh(original);
+        assertThat(first.refreshToken()).isNotEqualTo(original);
+        assertThatThrownBy(() -> refreshTokens.refresh(original)).isInstanceOf(BadCredentialsException.class);
+        var second = refreshTokens.refresh(first.refreshToken());
+        assertThat(second.accessToken()).isNotEqualTo(first.accessToken());
+        mockMvc.perform(get("/api/advertisers/{id}", id).header("Authorization", "Bearer " + second.accessToken()))
+                .andExpect(status().isOk());
+        changeProfileStatus(id, "SUSPENDED");
+        assertThatThrownBy(() -> refreshTokens.refresh(second.refreshToken())).isInstanceOf(BadCredentialsException.class);
     }
 
     @Test

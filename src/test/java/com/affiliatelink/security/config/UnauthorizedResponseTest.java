@@ -3,6 +3,9 @@ package com.affiliatelink.security.config;
 import com.affiliatelink.security.authentication.ActiveAccountJwtValidator;
 import com.affiliatelink.security.authentication.AuthController;
 import com.affiliatelink.security.authentication.AuthService;
+import com.affiliatelink.security.authentication.LoginResponse;
+import com.affiliatelink.security.refresh.RefreshTokenService;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -20,6 +23,8 @@ import java.time.Instant;
 import javax.crypto.KeyGenerator;
 
 import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -32,8 +37,37 @@ class UnauthorizedResponseTest {
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
     @MockitoBean AuthService authService;
+    @MockitoBean RefreshTokenService refreshTokens;
     @MockitoBean UserDetailsService users;
     @MockitoBean ActiveAccountJwtValidator activeAccounts;
+
+    @Test
+    void validRefreshReturnsBothTokensWithoutBearer() throws Exception {
+        when(refreshTokens.refresh("current")).thenReturn(new LoginResponse("newAccess", "newRefresh"));
+        mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"current\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("newAccess"))
+                .andExpect(jsonPath("$.refreshToken").value("newRefresh"));
+    }
+
+    @Test
+    void rejectedRefreshReturnsProblemDetail() throws Exception {
+        when(refreshTokens.refresh("old")).thenThrow(new BadCredentialsException("Rejected"));
+        mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"old\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.detail").value("Renouvellement refusé"));
+    }
+
+    @Test
+    void missingRefreshFieldReturnsBadRequest() throws Exception {
+        mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(refreshTokens);
+    }
 
     @Test
     void missingToken() throws Exception {

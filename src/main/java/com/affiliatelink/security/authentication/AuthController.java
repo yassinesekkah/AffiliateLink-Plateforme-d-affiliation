@@ -1,5 +1,7 @@
 package com.affiliatelink.security.authentication;
 
+import com.affiliatelink.security.refresh.RefreshRequest;
+import com.affiliatelink.security.refresh.RefreshTokenService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -15,8 +17,21 @@ public class AuthController {
 
     private final AuthService authService;
 
-    public AuthController(AuthService authService) {
+    private final RefreshTokenService refreshTokenService;
+
+    public AuthController(AuthService authService, RefreshTokenService refreshTokenService) {
         this.authService = authService;
+        this.refreshTokenService = refreshTokenService;
+    }
+
+    @PostMapping("/api/auth/refresh")
+    public ResponseEntity<?> refresh(@Valid @RequestBody RefreshRequest request) {
+        try {
+            return ResponseEntity.ok(refreshTokenService.refresh(request.refreshToken()));
+        } catch (BadCredentialsException exception) {
+            var problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Renouvellement refusé");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(problem);
+        }
     }
 
     @PostMapping("/api/auth/login")

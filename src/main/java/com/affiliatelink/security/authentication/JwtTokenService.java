@@ -27,6 +27,7 @@ public class JwtTokenService {
                 .issuer("affiliatelink")
                 .subject(profileId.toString())
                 .issuedAt(now)
+                .id(java.util.UUID.randomUUID().toString())
                 .expiresAt(now.plusSeconds(600))
                 .claim("roles", roles)
                 .build();

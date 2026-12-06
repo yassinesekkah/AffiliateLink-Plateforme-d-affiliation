@@ -29,6 +29,19 @@ public class RefreshSession {
     protected RefreshSession() {
     }
 
+    Long profileId() {
+        return profileId;
+    }
+
+    boolean isExpired(Instant now) {
+        return !expiresAt.isAfter(now);
+    }
+
+    void rotate(String newTokenHash, Instant newExpiry) {
+        tokenHash = newTokenHash;
+        expiresAt = newExpiry;
+    }
+
     public RefreshSession(Long profileId, String tokenHash, Instant expiresAt) {
         this.profileId = profileId;
         this.tokenHash = tokenHash;
