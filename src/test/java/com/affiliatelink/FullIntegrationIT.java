@@ -52,6 +52,28 @@ class FullIntegrationIT {
     }
 
     @Test
+    void sameAccessTokenIsRejectedAfterAccountSuspension() throws Exception {
+        String email = "suspension@example.test";
+        long id = activeAdvertiser(email);
+        var login = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"%s"}
+                                """.formatted(email, TEST_PASSWORD)))
+                .andExpect(status().isOk()).andReturn();
+        String token = JsonPath.read(login.getResponse().getContentAsString(), "$.accessToken");
+        String bearer = "Bearer " + token;
+        mockMvc.perform(get("/api/advertisers/{id}", id).header("Authorization", bearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
+
+        changeProfileStatus(id, "SUSPENDED");
+
+        mockMvc.perform(get("/api/advertisers/{id}", id).header("Authorization", bearer))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
+    @Test
     void advertiserRegistrationShouldPersistPendingProfileAndAllowConsultation() throws Exception {
         // Given / When
         long id = createAdvertiser("register@example.com");
