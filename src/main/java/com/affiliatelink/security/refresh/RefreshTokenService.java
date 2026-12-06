@@ -60,6 +60,11 @@ public class RefreshTokenService {
         return new LoginResponse(accessToken, replacement);
     }
 
+    @Transactional
+    public void revoke(String refreshToken) {
+        repository.findByTokenHash(hash(refreshToken)).ifPresent(repository::delete);
+    }
+
     private static BadCredentialsException refreshDenied() {
         return new BadCredentialsException("Renouvellement refusé");
     }

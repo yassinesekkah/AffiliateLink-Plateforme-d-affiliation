@@ -70,6 +70,22 @@ class UnauthorizedResponseTest {
     }
 
     @Test
+    void logoutRevokesTokenAndReturnsNoContentWithoutBearer() throws Exception {
+        mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"current\"}"))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        verify(refreshTokens).revoke("current");
+    }
+
+    @Test
+    void logoutWithoutRefreshTokenReturnsBadRequest() throws Exception {
+        mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(refreshTokens);
+    }
+
+    @Test
     void missingToken() throws Exception {
         expectUnauthorized(get(PATH));
     }
