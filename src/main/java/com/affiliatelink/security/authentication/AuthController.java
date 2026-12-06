@@ -22,8 +22,7 @@ public class AuthController {
     @PostMapping("/api/auth/login")
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request) {
         try {
-            String accessToken = authService.login(request.email(), request.password());
-            return ResponseEntity.ok(new LoginResponse(accessToken));
+            return ResponseEntity.ok(authService.login(request.email(), request.password()));
         } catch (BadCredentialsException | AccountStatusException exception) {
             var problem = ProblemDetail.forStatusAndDetail(
                     HttpStatus.UNAUTHORIZED,

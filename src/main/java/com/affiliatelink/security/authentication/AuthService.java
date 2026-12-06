@@ -1,6 +1,7 @@
 package com.affiliatelink.security.authentication;
 
 import com.affiliatelink.profile.ProfileApi;
+import com.affiliatelink.security.refresh.RefreshTokenService;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -16,11 +17,14 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtTokenService jwtTokenService;
     private final ProfileApi profileApi;
+    private final RefreshTokenService refreshTokenService;
 
-    public AuthService(AuthenticationManager authenticationManager, JwtTokenService jwtTokenService, ProfileApi profileApi) {
+    public AuthService(AuthenticationManager authenticationManager, JwtTokenService jwtTokenService,
+                       ProfileApi profileApi, RefreshTokenService refreshTokenService) {
         this.authenticationManager = authenticationManager;
         this.jwtTokenService = jwtTokenService;
         this.profileApi = profileApi;
+        this.refreshTokenService = refreshTokenService;
     }
 
     public Authentication authenticate(String email, String password) {
@@ -32,7 +36,7 @@ public class AuthService {
         return authenticationManager.authenticate(attempt);
     }
 
-    public String login(String email, String password){
+    public LoginResponse login(String email, String password) {
         Authentication authentication = this.authenticate(email, password);
 
         var account = profileApi.findAccountByEmail(authentication.getName())
@@ -44,6 +48,8 @@ public class AuthService {
                 .filter(authority -> authority.startsWith("ROLE_"))
                 .toList();
 
-        return jwtTokenService.issueAccessToken(account.profileId(), roles);
+        String accessToken = jwtTokenService.issueAccessToken(account.profileId(), roles);
+        String refreshToken = refreshTokenService.issueFor(account.profileId());
+        return new LoginResponse(accessToken, refreshToken);
     }
 }
