@@ -1,6 +1,7 @@
 package com.affiliatelink;
 
 import com.jayway.jsonpath.JsonPath;
+import com.affiliatelink.security.authentication.JwtTokenService;
 import com.affiliatelink.security.refresh.RefreshTokenService;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
@@ -53,6 +55,7 @@ class FullIntegrationIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired RefreshTokenService refreshTokens;
+    @Autowired JwtTokenService jwtTokens;
     @Value("${local.server.port}") int port;
     private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     MockMvc mockMvc;
@@ -177,6 +180,111 @@ class FullIntegrationIT {
                 .andExpect(status().isOk());
         changeProfileStatus(id, "SUSPENDED");
         assertThatThrownBy(() -> refreshTokens.refresh(second.refreshToken())).isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    void advertiserCanCreateAndUpdateAnOffer() throws Exception {
+        long advertiserId = activeAdvertiser("offer-owner@example.test");
+        String bearer = "Bearer " + jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        long offerId = id(mockMvc.perform(post("/api/offres").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON).content(offerJson(advertiserId, "Original", "GAMING")))
+                .andExpect(status().isCreated()));
+
+        mockMvc.perform(put("/api/offres/{id}", offerId).header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON).content(offerJson(advertiserId, "Updated", "GAMING")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Updated"));
+    }
+
+    @Test
+    void publisherCannotCreateOrUpdateAnOffer() throws Exception {
+        long advertiserId = activeAdvertiser("offer-owner@example.test");
+        long publisherId = activePublisher("offer-publisher@example.test");
+        long offerId = createOffer(advertiserId, "Original", "GAMING");
+        String bearer = "Bearer " + jwtTokens.issueAccessToken(publisherId, List.of("ROLE_PUBLISHER"));
+        String body = offerJson(advertiserId, "Blocked", "GAMING");
+
+        mockMvc.perform(post("/api/offres").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/offres/{id}", offerId).header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.queryForList("SELECT title FROM offer_offers", String.class)).containsExactly("Original");
+    }
+
+    @Test
+    void advertiserCanCreateAndActivateCampaign() throws Exception {
+        long advertiser = activeAdvertiser("campaign-owner@example.test");
+        long offer = createOffer(advertiser, "Campaign offer", "GAMING");
+        String bearer = "Bearer " + jwtTokens.issueAccessToken(advertiser, List.of("ROLE_ADVERTISER"));
+        long campaign = id(mockMvc.perform(campaignCreationRequest(offer, "Allowed").header("Authorization", bearer))
+                .andExpect(status().isCreated()));
+
+        mockMvc.perform(campaignStatusRequest(campaign, "ACTIVE").header("Authorization", bearer))
+                .andExpect(status().isNoContent());
+        assertThat(campaignStatus(campaign)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void publisherReceivesProblemDetailForBothCampaignWrites() throws Exception {
+        long advertiser = activeAdvertiser("campaign-owner@example.test");
+        long publisher = activePublisher("campaign-publisher@example.test");
+        long offer = createOffer(advertiser, "Campaign offer", "GAMING");
+        long campaign = createCampaign(offer, "Existing");
+        String bearer = "Bearer " + jwtTokens.issueAccessToken(publisher, List.of("ROLE_PUBLISHER"));
+
+        assertForbiddenProblem(campaignCreationRequest(offer, "Blocked").header("Authorization", bearer),
+                "/api/offres/" + offer + "/campaigns");
+        assertForbiddenProblem(campaignStatusRequest(campaign, "ACTIVE").header("Authorization", bearer),
+                "/api/campaigns/" + campaign + "/status");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM offer_campaigns", Long.class)).isEqualTo(1L);
+        assertThat(campaignStatus(campaign)).isEqualTo("DRAFT");
+    }
+
+    private void assertForbiddenProblem(MockHttpServletRequestBuilder request, String path) throws Exception {
+        mockMvc.perform(request)
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.detail").value("Accès refusé"))
+                .andExpect(jsonPath("$.instance").value(path));
+    }
+
+    @Test
+    void administratorCanSuspendAnAccount() throws Exception {
+        long admin = activeAdvertiser("admin@example.test");
+        long target = activeAdvertiser("target@example.test");
+        String token = jwtTokens.issueAccessToken(admin, List.of("ROLE_ADMIN"));
+
+        mockMvc.perform(statusChangeRequest(target, "SUSPENDED").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        assertThat(profileStatus(target)).isEqualTo("SUSPENDED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ADVERTISER", "PUBLISHER"})
+    void nonAdministratorCannotSuspendAnAccount(String role) throws Exception {
+        long caller = activeAdvertiser("caller@example.test");
+        long target = activeAdvertiser("target@example.test");
+        String token = jwtTokens.issueAccessToken(caller, List.of("ROLE_" + role));
+
+        mockMvc.perform(statusChangeRequest(target, "SUSPENDED").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        assertThat(profileStatus(target)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void missingAccessTokenCannotSuspendAnAccount() throws Exception {
+        long target = activeAdvertiser("target@example.test");
+
+        mockMvc.perform(statusChangeRequest(target, "SUSPENDED"))
+                .andExpect(status().isUnauthorized());
+        assertThat(profileStatus(target)).isEqualTo("ACTIVE");
+    }
+
+    private String profileStatus(long id) {
+        return jdbc.queryForObject("SELECT status FROM profile_profiles WHERE id = ?", String.class, id);
     }
 
     @Test
@@ -424,32 +532,62 @@ class FullIntegrationIT {
     }
 
     private void changeProfileStatus(long id, String newStatus) throws Exception {
-        mockMvc.perform(patch("/api/admin/profiles/{id}/status", id).with(user("integration-user"))
+        mockMvc.perform(statusChangeRequest(id, newStatus).with(user("integration-user").roles("ADMIN")))
+                .andExpect(status().isNoContent());
+    }
+
+    private long activePublisher(String email) throws Exception {
+        long id = id(mockMvc.perform(post("/api/publishers").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"%s","firstName":"Test","lastName":"Publisher","niche":"GAMING"}
+                                """.formatted(email, TEST_PASSWORD)))
+                .andExpect(status().isCreated()));
+        changeProfileStatus(id, "ACTIVE");
+        return id;
+    }
+
+    private MockHttpServletRequestBuilder statusChangeRequest(long id, String newStatus) {
+        return patch("/api/admin/profiles/{id}/status", id)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"" + newStatus + "\"}")).andExpect(status().isNoContent());
+                .content("{\"status\":\"" + newStatus + "\"}");
     }
 
     private long createOffer(long advertiserId, String title, String niche) throws Exception {
-        return id(mockMvc.perform(post("/api/offres").with(user("integration-user"))
-                .contentType(MediaType.APPLICATION_JSON).content("""
+        return id(mockMvc.perform(post("/api/offres").with(user("integration-user").roles("ADVERTISER"))
+                .contentType(MediaType.APPLICATION_JSON).content(offerJson(advertiserId, title, niche)))
+                .andExpect(status().isCreated()));
+    }
+
+    private String offerJson(long advertiserId, String title, String niche) {
+        return """
                 {"advertiserId":%d,"title":"%s","description":"Description",
                  "landingUrl":"https://example.com","niche":"%s","tags":[" Featured "]}
-                """.formatted(advertiserId, title, niche))).andExpect(status().isCreated()));
+                """.formatted(advertiserId, title, niche);
     }
 
     private long createCampaign(long offerId, String name) throws Exception {
-        return id(mockMvc.perform(post("/api/offres/{id}/campaigns", offerId).with(user("integration-user"))
+        return id(mockMvc.perform(campaignCreationRequest(offerId, name).with(user("integration-user").roles("ADVERTISER")))
+                .andExpect(status().isCreated()));
+    }
+
+    private MockHttpServletRequestBuilder campaignCreationRequest(long offerId, String name) {
+        return post("/api/offres/{id}/campaigns", offerId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"name":"%s","startDate":"2030-01-01","endDate":"2030-02-01",
                          "budget":1000,"payoutModel":"CPC","payoutValue":2}
-                        """.formatted(name))).andExpect(status().isCreated()));
+                        """.formatted(name));
     }
 
     private void changeCampaignStatus(long id, String newStatus) throws Exception {
-        mockMvc.perform(patch("/api/campaigns/{id}/status", id).with(user("integration-user"))
+        mockMvc.perform(campaignStatusRequest(id, newStatus).with(user("integration-user").roles("ADVERTISER")))
+                .andExpect(status().isNoContent());
+    }
+
+    private MockHttpServletRequestBuilder campaignStatusRequest(long id, String newStatus) {
+        return patch("/api/campaigns/{id}/status", id)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"" + newStatus + "\"}")).andExpect(status().isNoContent());
+                .content("{\"status\":\"" + newStatus + "\"}");
     }
 
     private String campaignStatus(long id) {

@@ -6,9 +6,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -16,9 +17,13 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
+import org.springframework.security.oauth2.server.resource.web.access.BearerTokenAccessDeniedHandler;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import tools.jackson.databind.ObjectMapper;
 
 import org.springframework.security.authentication.AuthenticationManager;
@@ -30,17 +35,25 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.Base64;
 import java.net.URI;
+import java.io.IOException;
 
 @Configuration
 public class SecurityConfiguration {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, AuthenticationEntryPoint apiEntryPoint) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, AuthenticationEntryPoint apiEntryPoint,
+                                            JwtAuthenticationConverter jwtAuthenticationConverter,
+                                            AccessDeniedHandler apiAccessDeniedHandler) throws Exception {
         // Les règles seront configurées ici.
         http.authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.POST, "/api/advertisers", "/api/publishers",
                         "/api/auth/login", "/api/auth/refresh", "/api/auth/logout")
                 .permitAll()
+                .requestMatchers(HttpMethod.PATCH, "/api/admin/profiles/{id}/status").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/offres", "/api/offres/{offerId}/campaigns")
+                .hasRole("ADVERTISER")
+                .requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasRole("ADVERTISER")
+                .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status").hasRole("ADVERTISER")
                 .anyRequest().authenticated()
         );
 
@@ -51,12 +64,25 @@ public class SecurityConfiguration {
                 .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults())
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
                         .authenticationEntryPoint(apiEntryPoint))
                 .exceptionHandling(errors ->
-                        errors.authenticationEntryPoint(apiEntryPoint));
+                        errors.authenticationEntryPoint(apiEntryPoint)
+                                .accessDeniedHandler(apiAccessDeniedHandler));
 
         return http.build();
+    }
+
+    @Bean
+    JwtAuthenticationConverter jwtAuthenticationConverter() {
+        var roles = new JwtGrantedAuthoritiesConverter();
+        roles.setAuthoritiesClaimName("roles");
+        roles.setAuthorityPrefix("");
+
+        var converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(roles);
+        return converter;
     }
 
     @Bean
@@ -64,12 +90,25 @@ public class SecurityConfiguration {
         var bearerEntryPoint = new BearerTokenAuthenticationEntryPoint();
         return (request, response, exception) -> {
             bearerEntryPoint.commence(request, response, exception);
-            var problem = ProblemDetail.forStatusAndDetail(
-                    HttpStatusCode.valueOf(response.getStatus()), "Authentification requise");
-            problem.setInstance(URI.create(request.getRequestURI()));
-            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-            mapper.writeValue(response.getOutputStream(), problem);
+            writeProblem(request, response, mapper, "Authentification requise");
         };
+    }
+
+    @Bean
+    AccessDeniedHandler apiAccessDeniedHandler(ObjectMapper mapper) {
+        var bearerHandler = new BearerTokenAccessDeniedHandler();
+        return (request, response, exception) -> {
+            bearerHandler.handle(request, response, exception);
+            writeProblem(request, response, mapper, "Accès refusé");
+        };
+    }
+
+    private void writeProblem(HttpServletRequest request, HttpServletResponse response,
+                              ObjectMapper mapper, String detail) throws IOException {
+        var problem = ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(response.getStatus()), detail);
+        problem.setInstance(URI.create(request.getRequestURI()));
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        mapper.writeValue(response.getOutputStream(), problem);
     }
 
     @Bean

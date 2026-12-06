@@ -15,14 +15,17 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.Instant;
+import java.util.List;
 import javax.crypto.KeyGenerator;
 
 import static org.hamcrest.Matchers.startsWith;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,10 +39,23 @@ class UnauthorizedResponseTest {
     private static final String PATH = "/api/advertisers";
     @Autowired MockMvc mvc;
     @Autowired JwtEncoder encoder;
+    @Autowired JwtAuthenticationConverter converter;
     @MockitoBean AuthService authService;
     @MockitoBean RefreshTokenService refreshTokens;
     @MockitoBean UserDetailsService users;
     @MockitoBean ActiveAccountJwtValidator activeAccounts;
+
+    @Test
+    void jwtRolesAreMappedWithoutAddingAnotherPrefix() {
+        var jwt = Jwt.withTokenValue("test-token").header("alg", "HS256").subject("1")
+                .claim("roles", List.of("ROLE_ADMIN", "ROLE_ADVERTISER", "ROLE_PUBLISHER"))
+                .build();
+
+        assertThat(converter.convert(jwt).getAuthorities())
+                .extracting(authority -> authority.getAuthority())
+                .contains("ROLE_ADMIN", "ROLE_ADVERTISER", "ROLE_PUBLISHER")
+                .doesNotContain("ROLE_ROLE_ADMIN", "ROLE_ROLE_ADVERTISER", "ROLE_ROLE_PUBLISHER");
+    }
 
     @Test
     void validRefreshReturnsBothTokensWithoutBearer() throws Exception {
