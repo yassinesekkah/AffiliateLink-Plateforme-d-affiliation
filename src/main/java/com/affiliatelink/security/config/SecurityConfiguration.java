@@ -38,7 +38,8 @@ public class SecurityConfiguration {
     SecurityFilterChain securityFilterChain(HttpSecurity http, AuthenticationEntryPoint apiEntryPoint) throws Exception {
         // Les règles seront configurées ici.
         http.authorizeHttpRequests(auth -> auth
-                .requestMatchers(HttpMethod.POST, "/api/advertisers", "/api/publishers", "/api/auth/login", "/api/auth/refresh")
+                .requestMatchers(HttpMethod.POST, "/api/advertisers", "/api/publishers",
+                        "/api/auth/login", "/api/auth/refresh", "/api/auth/logout")
                 .permitAll()
                 .anyRequest().authenticated()
         );

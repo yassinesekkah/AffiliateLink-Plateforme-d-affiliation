@@ -133,6 +133,38 @@ class FullIntegrationIT {
     }
 
     @Test
+    void logoutReturnsNoContentAndRevokesRefreshTokenOverHttp() throws Exception {
+        String email = "logout@example.test";
+        activeAdvertiser(email);
+        String token = loginRefreshToken(email);
+        var logout = jsonPost("/api/auth/logout", """
+                {"refreshToken":"%s"}
+                """.formatted(token));
+
+        var response = client.send(logout, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(204);
+        assertThat(response.body()).isEmpty();
+
+        var refresh = client.send(refreshRequest(token), HttpResponse.BodyHandlers.ofString());
+        assertRefreshRefused(refresh);
+    }
+
+    @Test
+    void revokingRefreshTokenDeletesOnlyItsSession() throws Exception {
+        long id = activeAdvertiser("revocation@example.test");
+        String token = refreshTokens.issueFor(id);
+        String otherSessionToken = refreshTokens.issueFor(id);
+
+        refreshTokens.revoke(token);
+        refreshTokens.revoke(token);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_refresh_sessions WHERE profile_id = ?", Long.class, id))
+                .isEqualTo(1L);
+        assertThatThrownBy(() -> refreshTokens.refresh(token)).isInstanceOf(BadCredentialsException.class);
+        assertThat(refreshTokens.refresh(otherSessionToken).refreshToken()).isNotBlank();
+    }
+
+    @Test
     void rotatingRefreshTokenPersistsReplacementAndRejectsReplay() throws Exception {
         long id = activeAdvertiser("rotation@example.test");
         String original = refreshTokens.issueFor(id);
