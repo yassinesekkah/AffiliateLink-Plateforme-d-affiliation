@@ -13,7 +13,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import io.jsonwebtoken.Jwts;
+import javax.crypto.SecretKey;
+import java.util.Date;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -38,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class UnauthorizedResponseTest {
     private static final String PATH = "/api/advertisers";
     @Autowired MockMvc mvc;
-    @Autowired JwtEncoder encoder;
+    @Autowired SecretKey signingKey;
     @Autowired JwtAuthenticationConverter converter;
     @MockitoBean AuthService authService;
     @MockitoBean RefreshTokenService refreshTokens;
@@ -108,21 +110,21 @@ class UnauthorizedResponseTest {
 
     @Test
     void expiredToken() throws Exception {
-        expectUnauthorized(get(PATH).header("Authorization", "Bearer " + token(encoder, Instant.now().minusSeconds(600))));
+        expectUnauthorized(get(PATH).header("Authorization", "Bearer " + token(signingKey, Instant.now().minusSeconds(600))));
     }
 
     @Test
     void wrongSignature() throws Exception {
         var generator = KeyGenerator.getInstance("HmacSHA256");
         generator.init(256);
-        var otherEncoder = NimbusJwtEncoder.withSecretKey(generator.generateKey()).algorithm(MacAlgorithm.HS256).build();
-        expectUnauthorized(get(PATH).header("Authorization", "Bearer " + token(otherEncoder, Instant.now().plusSeconds(600))));
+        var otherKey = generator.generateKey();
+        expectUnauthorized(get(PATH).header("Authorization", "Bearer " + token(otherKey, Instant.now().plusSeconds(600))));
     }
 
-    private String token(JwtEncoder signer, Instant expiry) {
-        var claims = JwtClaimsSet.builder().issuer("affiliatelink").subject("1")
-                .issuedAt(expiry.minusSeconds(900)).expiresAt(expiry).build();
-        return signer.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+    private String token(SecretKey key, Instant expiry) {
+        return Jwts.builder().issuer("affiliatelink").subject("1")
+                .issuedAt(Date.from(expiry.minusSeconds(900))).expiration(Date.from(expiry))
+                .signWith(key, Jwts.SIG.HS256).compact();
     }
 
     private void expectUnauthorized(MockHttpServletRequestBuilder request) throws Exception {

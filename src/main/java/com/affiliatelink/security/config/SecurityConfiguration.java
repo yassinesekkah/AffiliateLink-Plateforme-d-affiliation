@@ -1,6 +1,7 @@
 package com.affiliatelink.security.config;
 
 import com.affiliatelink.security.authentication.ActiveAccountJwtValidator;
+import com.affiliatelink.security.authentication.JjwtAccessTokenDecoder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,7 +16,6 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
@@ -140,22 +140,11 @@ public class SecurityConfiguration {
     }
 
     @Bean
-    JwtEncoder jwtEncoder(SecretKey jwtSigningKey) {
-        return NimbusJwtEncoder.withSecretKey(jwtSigningKey)
-                .algorithm(MacAlgorithm.HS256)
-                .build();
-    }
-
-    @Bean
     JwtDecoder jwtDecoder(SecretKey jwtSigningKey,
                           ActiveAccountJwtValidator activeAccountJwtValidator) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSigningKey)
-                .macAlgorithm(MacAlgorithm.HS256)
-                .build();
-
         var standardValidator = JwtValidators.createDefaultWithIssuer("affiliatelink");
 
-        decoder.setJwtValidator(jwt -> {
+        return new JjwtAccessTokenDecoder(jwtSigningKey, jwt -> {
             var result = standardValidator.validate(jwt);
             if (result.hasErrors()) {
                 return result;
@@ -163,6 +152,5 @@ public class SecurityConfiguration {
             return activeAccountJwtValidator.validate(jwt);
         });
 
-        return decoder;
     }
 }
