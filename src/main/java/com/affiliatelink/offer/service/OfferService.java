@@ -1,5 +1,7 @@
 package com.affiliatelink.offer.service;
 
+import org.springframework.security.access.AccessDeniedException;
+
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.dto.OfferRequest;
@@ -45,13 +47,13 @@ public class OfferService {
     }
 
     @Transactional
-    public OfferResponse create(OfferRequest request){
+    public OfferResponse create(OfferRequest request, Long advertiserId) {
 
         log.debug("Starting offer creation for advertiserId={}",
-                request.advertiserId());
+                advertiserId);
 
         ///verifier l'advertiser on le module profile vers public api
-        AdvertiserVerification result = profileApi.verifyAdvertiser(request.advertiserId());
+        AdvertiserVerification result = profileApi.verifyAdvertiser(advertiserId);
 
         if (result == AdvertiserVerification.NOT_FOUND) {
             throw new ResourceNotFoundException("Advertiser not found");
@@ -62,7 +64,7 @@ public class OfferService {
         }
 
         ///Mapping request to entity
-        Offer offer = offerMapper.toEntity(request);
+        Offer offer = offerMapper.toEntity(request, advertiserId);
 
         ///tags find or add
         if(request.tags() != null){
@@ -145,12 +147,16 @@ public class OfferService {
     }
 
     @Transactional
-    public OfferResponse updateOffer(Long id, OfferRequest request) {
+    public OfferResponse updateOffer(Long id, OfferRequest request, Long advertiserId) {
 
         Offer offer = offerRepository.findById(id)
                 .orElseThrow(
                         () -> new ResourceNotFoundException("Offer not found " + id)
                 );
+
+        if (!advertiserId.equals(offer.getAdvertiserId())) {
+            throw new AccessDeniedException("Accès refusé");
+        }
 
         offer.setTitle(request.title());
         offer.setDescription(request.description());

@@ -53,13 +53,13 @@ class OfferServiceTest {
         allowCreation(request, offer, response);
 
         // When
-        OfferResponse result = service.create(request);
+        OfferResponse result = service.create(request, 10L);
 
         // Then
         assertThat(result).isSameAs(response);
         assertThat(offer.getTags()).isEmpty();
         verify(profileApi).verifyAdvertiser(10L);
-        verify(offerMapper).toEntity(request);
+        verify(offerMapper).toEntity(request, 10L);
         verify(offerRepository).save(offer);
         verify(offerMapper).toResponse(offer);
         verifyNoInteractions(tagRepository);
@@ -73,7 +73,7 @@ class OfferServiceTest {
         when(profileApi.verifyAdvertiser(10L)).thenReturn(verification);
 
         // When / Then
-        assertThatThrownBy(() -> service.create(request))
+        assertThatThrownBy(() -> service.create(request, 10L))
                 .isInstanceOf(verification == AdvertiserVerification.NOT_FOUND
                         ? ResourceNotFoundException.class : BusinessConflictException.class)
                 .hasMessage(verification == AdvertiserVerification.NOT_FOUND
@@ -92,7 +92,7 @@ class OfferServiceTest {
         when(tagRepository.save(any(Tag.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // When
-        OfferResponse result = service.create(request);
+        OfferResponse result = service.create(request, 10L);
 
         // Then
         ArgumentCaptor<Tag> tagCaptor = ArgumentCaptor.forClass(Tag.class);
@@ -113,7 +113,7 @@ class OfferServiceTest {
         when(tagRepository.findByName("gaming")).thenReturn(Optional.of(existing));
 
         // When
-        service.create(request);
+        service.create(request, 10L);
 
         // Then
         assertThat(offer.getTags()).containsExactly(existing);
@@ -133,7 +133,7 @@ class OfferServiceTest {
         when(tagRepository.save(any(Tag.class))).thenReturn(saved);
 
         // When
-        service.create(request);
+        service.create(request, 10L);
 
         // Then
         assertThat(offer.getTags()).containsExactly(saved);
@@ -153,14 +153,14 @@ class OfferServiceTest {
         Tag shared = new Tag("gaming");
         when(profileApi.verifyAdvertiser(10L)).thenReturn(AdvertiserVerification.ACTIVE);
         when(profileApi.verifyAdvertiser(20L)).thenReturn(AdvertiserVerification.ACTIVE);
-        when(offerMapper.toEntity(firstRequest)).thenReturn(first);
-        when(offerMapper.toEntity(secondRequest)).thenReturn(second);
+        when(offerMapper.toEntity(firstRequest, 10L)).thenReturn(first);
+        when(offerMapper.toEntity(secondRequest, 20L)).thenReturn(second);
         when(tagRepository.findByName("gaming")).thenReturn(Optional.of(shared));
         when(offerRepository.save(any(Offer.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // When
-        service.create(firstRequest);
-        service.create(secondRequest);
+        service.create(firstRequest, 10L);
+        service.create(secondRequest, 20L);
 
         // Then
         assertThat(first.getTags()).containsExactly(shared);
@@ -213,7 +213,7 @@ class OfferServiceTest {
         when(offerMapper.toResponse(offer)).thenReturn(response);
 
         // When
-        OfferResponse result = service.updateOffer(1L, request);
+        OfferResponse result = service.updateOffer(1L, request, 10L);
 
         // Then
         assertThat(result).isSameAs(response);
@@ -238,7 +238,7 @@ class OfferServiceTest {
         when(offerRepository.findById(1L)).thenReturn(Optional.of(offer));
 
         // When
-        service.updateOffer(1L, request(tags));
+        service.updateOffer(1L, request(tags), 10L);
 
         // Then
         assertThat(offer.getTags()).isEmpty();
@@ -251,7 +251,7 @@ class OfferServiceTest {
         // Given
         when(offerRepository.findById(99L)).thenReturn(Optional.empty());
         // When / Then
-        assertThatThrownBy(() -> service.updateOffer(99L, request(Set.of("gaming"))))
+        assertThatThrownBy(() -> service.updateOffer(99L, request(Set.of("gaming")), 10L))
                 .isInstanceOf(ResourceNotFoundException.class).hasMessage("Offer not found 99");
         verifyNoInteractions(tagRepository, offerMapper, profileApi);
         verify(offerRepository, never()).save(any());
@@ -272,7 +272,7 @@ class OfferServiceTest {
 
     private void allowCreation(OfferRequest request, Offer offer, OfferResponse response) {
         when(profileApi.verifyAdvertiser(request.advertiserId())).thenReturn(AdvertiserVerification.ACTIVE);
-        when(offerMapper.toEntity(request)).thenReturn(offer);
+        when(offerMapper.toEntity(request, 10L)).thenReturn(offer);
         when(offerRepository.save(offer)).thenReturn(offer);
         when(offerMapper.toResponse(offer)).thenReturn(response);
     }

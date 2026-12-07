@@ -61,7 +61,7 @@ class CampaignServiceTest {
         when(campaignMapper.toResponse(saved)).thenReturn(response);
 
         // When
-        CampaignResponse result = service.create(1L, request);
+        CampaignResponse result = service.create(1L, request, 10L);
 
         // Then
         assertThat(result).isSameAs(response);
@@ -86,7 +86,7 @@ class CampaignServiceTest {
         allowCreation();
         CampaignRequest request = request(model, payout, start.plusDays(1));
         // When / Then
-        assertThatIllegalArgumentException().isThrownBy(() -> service.create(1L, request));
+        assertThatIllegalArgumentException().isThrownBy(() -> service.create(1L, request, 10L));
         verifyNoInteractions(campaignRepository, campaignMapper);
     }
 
@@ -97,7 +97,7 @@ class CampaignServiceTest {
         allowCreation();
         CampaignRequest request = request(PayoutModel.CPC, BigDecimal.ONE, start.plusDays(days));
         // When / Then
-        assertThatIllegalArgumentException().isThrownBy(() -> service.create(1L, request))
+        assertThatIllegalArgumentException().isThrownBy(() -> service.create(1L, request, 10L))
                 .withMessage("End date must be after start date");
         verifyNoInteractions(campaignRepository, campaignMapper);
     }
@@ -107,7 +107,7 @@ class CampaignServiceTest {
         // Given
         when(offerRepository.findById(1L)).thenReturn(Optional.empty());
         // When / Then
-        assertThatThrownBy(() -> service.create(1L, request(PayoutModel.CPC, BigDecimal.ONE, start.plusDays(1))))
+        assertThatThrownBy(() -> service.create(1L, request(PayoutModel.CPC, BigDecimal.ONE, start.plusDays(1)), 10L))
                 .isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(profileApi, campaignRepository, campaignMapper);
     }
@@ -119,7 +119,7 @@ class CampaignServiceTest {
         when(offerRepository.findById(1L)).thenReturn(Optional.of(offer));
         when(profileApi.verifyAdvertiser(10L)).thenReturn(verification);
         // When / Then
-        assertThatThrownBy(() -> service.create(1L, request(PayoutModel.CPC, BigDecimal.ONE, start.plusDays(1))))
+        assertThatThrownBy(() -> service.create(1L, request(PayoutModel.CPC, BigDecimal.ONE, start.plusDays(1)), 10L))
                 .isInstanceOf(verification == AdvertiserVerification.NOT_FOUND
                         ? ResourceNotFoundException.class : BusinessConflictException.class);
         verifyNoInteractions(campaignRepository, campaignMapper);
@@ -136,7 +136,7 @@ class CampaignServiceTest {
             when(campaignRepository.findByOfferIdAndStatus(1L, CampaignStatus.ACTIVE)).thenReturn(List.of());
         }
         // When
-        service.updateStatus(2L, next);
+        service.updateStatus(2L, next, 10L);
         // Then
         assertThat(campaign.getStatus()).isEqualTo(next);
         if (next != CampaignStatus.ACTIVE) {
@@ -153,7 +153,7 @@ class CampaignServiceTest {
         Campaign campaign = campaign(2L, initial, LocalDate.now().plusYears(1));
         when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
         // When / Then
-        assertThatThrownBy(() -> service.updateStatus(2L, next)).isInstanceOf(BusinessConflictException.class);
+        assertThatThrownBy(() -> service.updateStatus(2L, next, 10L)).isInstanceOf(BusinessConflictException.class);
         assertThat(campaign.getStatus()).isEqualTo(initial);
         verifyNoInteractions(profileApi);
         verify(campaignRepository, never()).findByOfferIdAndStatus(anyLong(), any());
@@ -166,7 +166,7 @@ class CampaignServiceTest {
         Campaign campaign = campaign(2L, initial, LocalDate.now().minusDays(1));
         when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
         // When / Then
-        assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE))
+        assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE, 10L))
                 .isInstanceOf(BusinessConflictException.class)
                 .hasMessage("Cannot activate campaign: end date has passed");
         assertThat(campaign.getStatus()).isEqualTo(initial);
@@ -182,7 +182,7 @@ class CampaignServiceTest {
         when(profileApi.verifyAdvertiser(10L)).thenReturn(AdvertiserVerification.ACTIVE);
         when(campaignRepository.findByOfferIdAndStatus(1L, CampaignStatus.ACTIVE)).thenReturn(List.of(previous));
         // When
-        service.updateStatus(2L, CampaignStatus.ACTIVE);
+        service.updateStatus(2L, CampaignStatus.ACTIVE, 10L);
         // Then
         assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.ACTIVE);
         assertThat(previous.getStatus()).isEqualTo(CampaignStatus.PAUSED);
@@ -197,7 +197,7 @@ class CampaignServiceTest {
         when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
         when(profileApi.verifyAdvertiser(10L)).thenReturn(verification);
         // When / Then
-        assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE)).isInstanceOf(BusinessConflictException.class);
+        assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE, 10L)).isInstanceOf(BusinessConflictException.class);
         assertThat(campaign.getStatus()).isEqualTo(CampaignStatus.PAUSED);
         verify(campaignRepository, never()).findByOfferIdAndStatus(anyLong(), any());
     }
@@ -207,7 +207,7 @@ class CampaignServiceTest {
         // Given
         when(campaignRepository.findById(2L)).thenReturn(Optional.empty());
         // When / Then
-        assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE)).isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE, 10L)).isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(profileApi);
     }
 

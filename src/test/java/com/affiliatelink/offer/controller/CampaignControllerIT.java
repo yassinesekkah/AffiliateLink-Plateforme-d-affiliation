@@ -9,6 +9,7 @@ import com.affiliatelink.offer.service.CampaignService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -18,10 +19,12 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(CampaignController.class)
+@Import(OfferControllerIT.TestSecurity.class)
 class CampaignControllerIT {
     @Autowired MockMvc mockMvc;
     @MockitoBean CampaignService campaignService;
@@ -33,10 +36,10 @@ class CampaignControllerIT {
                 {"status":"ACTIVE"}
                 """;
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/2/status").contentType(MediaType.APPLICATION_JSON).content(json))
+        mockMvc.perform(patch("/api/campaigns/2/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(json))
                 .andExpect(status().isNoContent())
                 .andExpect(content().string(""));
-        verify(campaignService).updateStatus(2L, CampaignStatus.ACTIVE);
+        verify(campaignService).updateStatus(2L, CampaignStatus.ACTIVE, 10L);
     }
 
     @Test
@@ -44,7 +47,7 @@ class CampaignControllerIT {
         // Given
         String json = "{}";
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/2/status").contentType(MediaType.APPLICATION_JSON).content(json))
+        mockMvc.perform(patch("/api/campaigns/2/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(json))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.title").value("Bad Request"))
@@ -59,9 +62,9 @@ class CampaignControllerIT {
     void updateStatusShouldReturn404WhenCampaignDoesNotExist() throws Exception {
         // Given
         doThrow(new ResourceNotFoundException("Campaign not found: 99"))
-                .when(campaignService).updateStatus(99L, CampaignStatus.ACTIVE);
+                .when(campaignService).updateStatus(99L, CampaignStatus.ACTIVE, 10L);
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/99/status").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(patch("/api/campaigns/99/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"ACTIVE\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -69,16 +72,16 @@ class CampaignControllerIT {
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.detail").value("Campaign not found: 99"))
                 .andExpect(jsonPath("$.instance").value("/api/campaigns/99/status"));
-        verify(campaignService).updateStatus(99L, CampaignStatus.ACTIVE);
+        verify(campaignService).updateStatus(99L, CampaignStatus.ACTIVE, 10L);
     }
 
     @Test
     void updateStatusShouldReturn409WhenTransitionIsForbidden() throws Exception {
         // Given
         String detail = "Invalid campaign status transition: DRAFT -> ENDED";
-        doThrow(new BusinessConflictException(detail)).when(campaignService).updateStatus(2L, CampaignStatus.ENDED);
+        doThrow(new BusinessConflictException(detail)).when(campaignService).updateStatus(2L, CampaignStatus.ENDED, 10L);
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/2/status").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(patch("/api/campaigns/2/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"ENDED\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -86,7 +89,7 @@ class CampaignControllerIT {
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.detail").value(detail))
                 .andExpect(jsonPath("$.instance").value("/api/campaigns/2/status"));
-        verify(campaignService).updateStatus(2L, CampaignStatus.ENDED);
+        verify(campaignService).updateStatus(2L, CampaignStatus.ENDED, 10L);
     }
 
     @Test
