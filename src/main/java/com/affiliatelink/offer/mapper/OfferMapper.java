@@ -25,5 +25,6 @@ public interface OfferMapper {
     @Mapping(target = "createdAt", ignore = true)
     @Mapping(target = "campaigns", ignore = true)
     @Mapping(target = "tags", ignore = true)
-    Offer toEntity(OfferRequest request);
+    @Mapping(target = "advertiserId", source = "advertiserId")
+    Offer toEntity(OfferRequest request, Long advertiserId);
 }

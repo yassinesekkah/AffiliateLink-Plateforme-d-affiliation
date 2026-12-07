@@ -197,6 +197,37 @@ class FullIntegrationIT {
     }
 
     @Test
+    void offerCreationUsesTheAdvertiserFromTheJwt() throws Exception {
+        long advertiserId = activeAdvertiser("signed-owner@example.test");
+        long otherAdvertiserId = activeAdvertiser("body-owner@example.test");
+        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+
+        long offerId = id(mockMvc.perform(post("/api/offres").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(offerJson(otherAdvertiserId, "JWT-owned offer", "GAMING")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.advertiserId").value(advertiserId)));
+
+        assertThat(jdbc.queryForObject("SELECT advertiser_id FROM offer_offers WHERE id = ?", Long.class, offerId))
+                .isEqualTo(advertiserId);
+    }
+
+    @Test
+    void advertiserCannotUpdateAnOfferOwnedByAnotherAdvertiser() throws Exception {
+        long owner = activeAdvertiser("offer-owner@example.test");
+        long otherAdvertiser = activeAdvertiser("other-advertiser@example.test");
+        long offerId = createOffer(owner, "Original", "GAMING");
+        String token = jwtTokens.issueAccessToken(otherAdvertiser, List.of("ROLE_ADVERTISER"));
+
+        assertForbiddenProblem(put("/api/offres/{id}", offerId).header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(offerJson(owner, "Blocked", "GAMING")),
+                "/api/offres/" + offerId);
+        assertThat(jdbc.queryForObject("SELECT title FROM offer_offers WHERE id = ?", String.class, offerId))
+                .isEqualTo("Original");
+    }
+
+    @Test
     void publisherCannotCreateOrUpdateAnOffer() throws Exception {
         long advertiserId = activeAdvertiser("offer-owner@example.test");
         long publisherId = activePublisher("offer-publisher@example.test");
@@ -211,6 +242,22 @@ class FullIntegrationIT {
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden());
         assertThat(jdbc.queryForList("SELECT title FROM offer_offers", String.class)).containsExactly("Original");
+    }
+
+    @Test
+    void onlyCampaignOfferOwnerCanChangeCampaignStatus() throws Exception {
+        long owner = activeAdvertiser("status-owner@example.test");
+        long other = activeAdvertiser("status-other@example.test");
+        long offer = createOffer(owner, "Campaign offer", "GAMING");
+        long campaign = createCampaign(offer, owner, "Campaign");
+        String token = jwtTokens.issueAccessToken(other, List.of("ROLE_ADVERTISER"));
+
+        assertForbiddenProblem(campaignStatusRequest(campaign, "ACTIVE").header("Authorization", "Bearer " + token),
+                "/api/campaigns/" + campaign + "/status");
+        assertThat(campaignStatus(campaign)).isEqualTo("DRAFT");
+
+        changeCampaignStatus(campaign, "ACTIVE", owner);
+        assertThat(campaignStatus(campaign)).isEqualTo("ACTIVE");
     }
 
     @Test
@@ -231,7 +278,7 @@ class FullIntegrationIT {
         long advertiser = activeAdvertiser("campaign-owner@example.test");
         long publisher = activePublisher("campaign-publisher@example.test");
         long offer = createOffer(advertiser, "Campaign offer", "GAMING");
-        long campaign = createCampaign(offer, "Existing");
+        long campaign = createCampaign(offer, advertiser, "Existing");
         String bearer = "Bearer " + jwtTokens.issueAccessToken(publisher, List.of("ROLE_PUBLISHER"));
 
         assertForbiddenProblem(campaignCreationRequest(offer, "Blocked").header("Authorization", bearer),
@@ -249,6 +296,19 @@ class FullIntegrationIT {
                 .andExpect(jsonPath("$.status").value(403))
                 .andExpect(jsonPath("$.detail").value("Accès refusé"))
                 .andExpect(jsonPath("$.instance").value(path));
+    }
+
+    @Test
+    void advertiserCannotCreateCampaignOnAnotherAdvertisersOffer() throws Exception {
+        long owner = activeAdvertiser("campaign-owner@example.test");
+        long other = activeAdvertiser("other-advertiser@example.test");
+        long offer = createOffer(owner, "Campaign offer", "GAMING");
+        String token = jwtTokens.issueAccessToken(other, List.of("ROLE_ADVERTISER"));
+
+        assertForbiddenProblem(campaignCreationRequest(offer, "Blocked").header("Authorization", "Bearer " + token),
+                "/api/offres/" + offer + "/campaigns");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM offer_campaigns WHERE offer_id = ?", Long.class, offer))
+                .isZero();
     }
 
     @Test
@@ -429,16 +489,16 @@ class FullIntegrationIT {
         // Given
         long advertiserId = activeAdvertiser("campaigns@example.com");
         long offerId = createOffer(advertiserId, "Campaign offer", "GAMING");
-        long first = createCampaign(offerId, "First");
-        long second = createCampaign(offerId, "Second");
+        long first = createCampaign(offerId, advertiserId, "First");
+        long second = createCampaign(offerId, advertiserId, "Second");
         assertThat(campaignStatus(first)).isEqualTo("DRAFT");
         assertThat(campaignStatus(second)).isEqualTo("DRAFT");
 
         // When / Then
-        changeCampaignStatus(first, "ACTIVE");
+        changeCampaignStatus(first, "ACTIVE", advertiserId);
         assertThat(campaignStatus(first)).isEqualTo("ACTIVE");
         assertThat(campaignStatus(second)).isEqualTo("DRAFT");
-        changeCampaignStatus(second, "ACTIVE");
+        changeCampaignStatus(second, "ACTIVE", advertiserId);
         assertThat(campaignStatus(first)).isEqualTo("PAUSED");
         assertThat(campaignStatus(second)).isEqualTo("ACTIVE");
         mockMvc.perform(get("/api/campaigns").with(user("integration-user")).param("status", "ACTIVE"))
@@ -477,13 +537,13 @@ class FullIntegrationIT {
         long targetOffer = createOffer(target, "Target offer", "GAMING");
         long secondOffer = createOffer(target, "Second target offer", "GAMING");
         long otherOffer = createOffer(other, "Other advertiser offer", "GAMING");
-        long first = createCampaign(targetOffer, "First active");
-        long second = createCampaign(secondOffer, "Second active");
-        long draft = createCampaign(targetOffer, "Draft");
-        long otherActive = createCampaign(otherOffer, "Other active");
-        changeCampaignStatus(first, "ACTIVE");
-        changeCampaignStatus(second, "ACTIVE");
-        changeCampaignStatus(otherActive, "ACTIVE");
+        long first = createCampaign(targetOffer, target, "First active");
+        long second = createCampaign(secondOffer, target, "Second active");
+        long draft = createCampaign(targetOffer, target, "Draft");
+        long otherActive = createCampaign(otherOffer, other, "Other active");
+        changeCampaignStatus(first, "ACTIVE", target);
+        changeCampaignStatus(second, "ACTIVE", target);
+        changeCampaignStatus(otherActive, "ACTIVE", other);
 
         // When: suspension publishes the real event after the HTTP transaction commits.
         changeProfileStatus(target, "SUSPENDED");
@@ -553,7 +613,8 @@ class FullIntegrationIT {
     }
 
     private long createOffer(long advertiserId, String title, String niche) throws Exception {
-        return id(mockMvc.perform(post("/api/offres").with(user("integration-user").roles("ADVERTISER"))
+        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        return id(mockMvc.perform(post("/api/offres").header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content(offerJson(advertiserId, title, niche)))
                 .andExpect(status().isCreated()));
     }
@@ -565,8 +626,9 @@ class FullIntegrationIT {
                 """.formatted(advertiserId, title, niche);
     }
 
-    private long createCampaign(long offerId, String name) throws Exception {
-        return id(mockMvc.perform(campaignCreationRequest(offerId, name).with(user("integration-user").roles("ADVERTISER")))
+    private long createCampaign(long offerId, long advertiserId, String name) throws Exception {
+        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        return id(mockMvc.perform(campaignCreationRequest(offerId, name).header("Authorization", "Bearer " + token))
                 .andExpect(status().isCreated()));
     }
 
@@ -579,8 +641,9 @@ class FullIntegrationIT {
                         """.formatted(name));
     }
 
-    private void changeCampaignStatus(long id, String newStatus) throws Exception {
-        mockMvc.perform(campaignStatusRequest(id, newStatus).with(user("integration-user").roles("ADVERTISER")))
+    private void changeCampaignStatus(long id, String newStatus, long advertiserId) throws Exception {
+        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        mockMvc.perform(campaignStatusRequest(id, newStatus).header("Authorization", "Bearer " + token))
                 .andExpect(status().isNoContent());
     }
 

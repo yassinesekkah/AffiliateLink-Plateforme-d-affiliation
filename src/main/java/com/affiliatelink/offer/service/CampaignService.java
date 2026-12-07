@@ -17,6 +17,7 @@ import com.affiliatelink.profile.ProfileApi;
 import org.aspectj.weaver.tools.cache.CacheStatistics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,13 +42,17 @@ public class CampaignService {
     }
 
     @Transactional
-    public CampaignResponse create(Long offerId, CampaignRequest request){
+    public CampaignResponse create(Long offerId, CampaignRequest request, Long advertiserId) {
 
         //fetch offer with offerId
         Offer offer = offerRepository.findById(offerId)
                 .orElseThrow(()->
                         new ResourceNotFoundException("Offer not found: " + offerId)
                 );
+
+        if (!advertiserId.equals(offer.getAdvertiserId())) {
+            throw new AccessDeniedException("Accès refusé");
+        }
 
         //verifie l'advertiser
         AdvertiserVerification result = profileApi.verifyAdvertiser(offer.getAdvertiserId());
@@ -126,12 +131,16 @@ public class CampaignService {
     }
 
     @Transactional
-    public void updateStatus(Long id, CampaignStatus newStatus) {
+    public void updateStatus(Long id, CampaignStatus newStatus, Long advertiserId) {
 
         Campaign campaign = campaignRepository.findById(id)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Campaign not found: " + id)
                 );
+
+        if (!advertiserId.equals(campaign.getOffer().getAdvertiserId())) {
+            throw new AccessDeniedException("Accès refusé");
+        }
 
         CampaignStatus currentStatus = campaign.getStatus();
 

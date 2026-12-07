@@ -11,6 +11,7 @@ import com.affiliatelink.offer.service.OfferService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -19,10 +20,12 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(OfferController.class)
+@Import(OfferControllerIT.TestSecurity.class)
 class CampaignCreationControllerIT {
     @Autowired MockMvc mockMvc;
     @MockitoBean CampaignService campaignService;
@@ -37,11 +40,11 @@ class CampaignCreationControllerIT {
     void createCampaignShouldReturn201WithCreatedCampaign() throws Exception {
         // Given
         CampaignRequest request = request();
-        when(campaignService.create(1L, request)).thenReturn(new CampaignResponse(2L, 1L, request.name(),
+        when(campaignService.create(1L, request, 10L)).thenReturn(new CampaignResponse(2L, 1L, request.name(),
                 request.startDate(), request.endDate(), request.budget(), request.payoutModel(),
                 request.payoutValue(), CampaignStatus.DRAFT));
         // When / Then
-        mockMvc.perform(post("/api/offres/1/campaigns").contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres/1/campaigns").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(2))
                 .andExpect(jsonPath("$.offerId").value(1))
@@ -49,7 +52,7 @@ class CampaignCreationControllerIT {
                 .andExpect(jsonPath("$.status").value("DRAFT"))
                 .andExpect(jsonPath("$.payoutModel").value("CPC"))
                 .andExpect(jsonPath("$.payoutValue").value(2));
-        verify(campaignService).create(1L, request);
+        verify(campaignService).create(1L, request, 10L);
         verifyNoInteractions(offerService);
     }
 
@@ -72,31 +75,31 @@ class CampaignCreationControllerIT {
     @Test
     void createCampaignShouldReturn404WhenOfferDoesNotExist() throws Exception {
         // Given
-        when(campaignService.create(99L, request())).thenThrow(new ResourceNotFoundException("Offer not found: 99"));
+        when(campaignService.create(99L, request(), 10L)).thenThrow(new ResourceNotFoundException("Offer not found: 99"));
         // When / Then
-        mockMvc.perform(post("/api/offres/99/campaigns").contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres/99/campaigns").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.title").value("Not Found"))
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.detail").value("Offer not found: 99"))
                 .andExpect(jsonPath("$.instance").value("/api/offres/99/campaigns"));
-        verify(campaignService).create(99L, request());
+        verify(campaignService).create(99L, request(), 10L);
     }
 
     @Test
     void createCampaignShouldReturn409WhenAdvertiserIsInactive() throws Exception {
         // Given
-        when(campaignService.create(1L, request())).thenThrow(new BusinessConflictException("Advertiser is not active"));
+        when(campaignService.create(1L, request(), 10L)).thenThrow(new BusinessConflictException("Advertiser is not active"));
         // When / Then
-        mockMvc.perform(post("/api/offres/1/campaigns").contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres/1/campaigns").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.title").value("Conflict"))
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.detail").value("Advertiser is not active"))
                 .andExpect(jsonPath("$.instance").value("/api/offres/1/campaigns"));
-        verify(campaignService).create(1L, request());
+        verify(campaignService).create(1L, request(), 10L);
     }
 
     private CampaignRequest request() {
