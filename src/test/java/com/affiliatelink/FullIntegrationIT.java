@@ -1,7 +1,8 @@
 package com.affiliatelink;
 
 import com.jayway.jsonpath.JsonPath;
-import com.affiliatelink.security.authentication.JwtTokenService;
+import com.affiliatelink.security.authentication.JwtService;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import com.affiliatelink.security.refresh.RefreshTokenService;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +56,7 @@ class FullIntegrationIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired RefreshTokenService refreshTokens;
-    @Autowired JwtTokenService jwtTokens;
+    @Autowired JwtService jwtTokens;
     @Value("${local.server.port}") int port;
     private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     MockMvc mockMvc;
@@ -185,7 +186,7 @@ class FullIntegrationIT {
     @Test
     void advertiserCanCreateAndUpdateAnOffer() throws Exception {
         long advertiserId = activeAdvertiser("offer-owner@example.test");
-        String bearer = "Bearer " + jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        String bearer = "Bearer " + accessTokenFor(advertiserId);
         long offerId = id(mockMvc.perform(post("/api/offres").header("Authorization", bearer)
                         .contentType(MediaType.APPLICATION_JSON).content(offerJson(advertiserId, "Original", "GAMING")))
                 .andExpect(status().isCreated()));
@@ -200,7 +201,7 @@ class FullIntegrationIT {
     void offerCreationUsesTheAdvertiserFromTheJwt() throws Exception {
         long advertiserId = activeAdvertiser("signed-owner@example.test");
         long otherAdvertiserId = activeAdvertiser("body-owner@example.test");
-        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        String token = accessTokenFor(advertiserId);
 
         long offerId = id(mockMvc.perform(post("/api/offres").header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -217,7 +218,7 @@ class FullIntegrationIT {
         long owner = activeAdvertiser("offer-owner@example.test");
         long otherAdvertiser = activeAdvertiser("other-advertiser@example.test");
         long offerId = createOffer(owner, "Original", "GAMING");
-        String token = jwtTokens.issueAccessToken(otherAdvertiser, List.of("ROLE_ADVERTISER"));
+        String token = accessTokenFor(otherAdvertiser);
 
         assertForbiddenProblem(put("/api/offres/{id}", offerId).header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -232,7 +233,7 @@ class FullIntegrationIT {
         long advertiserId = activeAdvertiser("offer-owner@example.test");
         long publisherId = activePublisher("offer-publisher@example.test");
         long offerId = createOffer(advertiserId, "Original", "GAMING");
-        String bearer = "Bearer " + jwtTokens.issueAccessToken(publisherId, List.of("ROLE_PUBLISHER"));
+        String bearer = "Bearer " + accessTokenFor(publisherId);
         String body = offerJson(advertiserId, "Blocked", "GAMING");
 
         mockMvc.perform(post("/api/offres").header("Authorization", bearer)
@@ -250,7 +251,7 @@ class FullIntegrationIT {
         long other = activeAdvertiser("status-other@example.test");
         long offer = createOffer(owner, "Campaign offer", "GAMING");
         long campaign = createCampaign(offer, owner, "Campaign");
-        String token = jwtTokens.issueAccessToken(other, List.of("ROLE_ADVERTISER"));
+        String token = accessTokenFor(other);
 
         assertForbiddenProblem(campaignStatusRequest(campaign, "ACTIVE").header("Authorization", "Bearer " + token),
                 "/api/campaigns/" + campaign + "/status");
@@ -264,7 +265,7 @@ class FullIntegrationIT {
     void advertiserCanCreateAndActivateCampaign() throws Exception {
         long advertiser = activeAdvertiser("campaign-owner@example.test");
         long offer = createOffer(advertiser, "Campaign offer", "GAMING");
-        String bearer = "Bearer " + jwtTokens.issueAccessToken(advertiser, List.of("ROLE_ADVERTISER"));
+        String bearer = "Bearer " + accessTokenFor(advertiser);
         long campaign = id(mockMvc.perform(campaignCreationRequest(offer, "Allowed").header("Authorization", bearer))
                 .andExpect(status().isCreated()));
 
@@ -279,7 +280,7 @@ class FullIntegrationIT {
         long publisher = activePublisher("campaign-publisher@example.test");
         long offer = createOffer(advertiser, "Campaign offer", "GAMING");
         long campaign = createCampaign(offer, advertiser, "Existing");
-        String bearer = "Bearer " + jwtTokens.issueAccessToken(publisher, List.of("ROLE_PUBLISHER"));
+        String bearer = "Bearer " + accessTokenFor(publisher);
 
         assertForbiddenProblem(campaignCreationRequest(offer, "Blocked").header("Authorization", bearer),
                 "/api/offres/" + offer + "/campaigns");
@@ -303,7 +304,7 @@ class FullIntegrationIT {
         long owner = activeAdvertiser("campaign-owner@example.test");
         long other = activeAdvertiser("other-advertiser@example.test");
         long offer = createOffer(owner, "Campaign offer", "GAMING");
-        String token = jwtTokens.issueAccessToken(other, List.of("ROLE_ADVERTISER"));
+        String token = accessTokenFor(other);
 
         assertForbiddenProblem(campaignCreationRequest(offer, "Blocked").header("Authorization", "Bearer " + token),
                 "/api/offres/" + offer + "/campaigns");
@@ -314,8 +315,9 @@ class FullIntegrationIT {
     @Test
     void administratorCanSuspendAnAccount() throws Exception {
         long admin = activeAdvertiser("admin@example.test");
+        jdbc.update("UPDATE security_credentials SET role = 'ADMIN' WHERE profile_id = ?", admin);
         long target = activeAdvertiser("target@example.test");
-        String token = jwtTokens.issueAccessToken(admin, List.of("ROLE_ADMIN"));
+        String token = accessTokenFor(admin);
 
         mockMvc.perform(statusChangeRequest(target, "SUSPENDED").header("Authorization", "Bearer " + token))
                 .andExpect(status().isNoContent());
@@ -325,9 +327,10 @@ class FullIntegrationIT {
     @ParameterizedTest
     @ValueSource(strings = {"ADVERTISER", "PUBLISHER"})
     void nonAdministratorCannotSuspendAnAccount(String role) throws Exception {
-        long caller = activeAdvertiser("caller@example.test");
+        long caller = role.equals("PUBLISHER") ? activePublisher("caller@example.test")
+                : activeAdvertiser("caller@example.test");
         long target = activeAdvertiser("target@example.test");
-        String token = jwtTokens.issueAccessToken(caller, List.of("ROLE_" + role));
+        String token = accessTokenFor(caller);
 
         mockMvc.perform(statusChangeRequest(target, "SUSPENDED").header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
@@ -343,8 +346,46 @@ class FullIntegrationIT {
         assertThat(profileStatus(target)).isEqualTo("ACTIVE");
     }
 
+    private String accessTokenFor(long profileId) {
+        String email = jdbc.queryForObject("SELECT email FROM profile_profiles WHERE id = ?", String.class, profileId);
+        return jwtTokens.generateToken(UsernamePasswordAuthenticationToken.authenticated(email, null, List.of()));
+    }
+
     private String profileStatus(long id) {
         return jdbc.queryForObject("SELECT status FROM profile_profiles WHERE id = ?", String.class, id);
+    }
+
+    @Test
+    void loginAcceptsLegacyBcryptHashAndIssuesEmailSubject() throws Exception {
+        String email = "legacy-login@example.test";
+        long id = activeAdvertiser(email);
+        jdbc.update("UPDATE security_credentials SET password_hash = concat('{bcrypt}', password_hash) WHERE profile_id = ?", id);
+
+        var login = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"%s"}
+                                """.formatted(email, TEST_PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andReturn();
+        String token = JsonPath.read(login.getResponse().getContentAsString(), "$.accessToken");
+        assertThat(jwtTokens.extractUsername(token)).isEqualTo(email);
+        mockMvc.perform(get("/api/advertisers/{id}", id).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void loginRejectsWrongPassword() throws Exception {
+        String email = "wrong-password@example.test";
+        activeAdvertiser(email);
+
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"wrong-password"}
+                                """.formatted(email)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist());
     }
 
     @Test
@@ -613,7 +654,7 @@ class FullIntegrationIT {
     }
 
     private long createOffer(long advertiserId, String title, String niche) throws Exception {
-        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        String token = accessTokenFor(advertiserId);
         return id(mockMvc.perform(post("/api/offres").header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content(offerJson(advertiserId, title, niche)))
                 .andExpect(status().isCreated()));
@@ -627,7 +668,7 @@ class FullIntegrationIT {
     }
 
     private long createCampaign(long offerId, long advertiserId, String name) throws Exception {
-        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        String token = accessTokenFor(advertiserId);
         return id(mockMvc.perform(campaignCreationRequest(offerId, name).header("Authorization", "Bearer " + token))
                 .andExpect(status().isCreated()));
     }
@@ -642,7 +683,7 @@ class FullIntegrationIT {
     }
 
     private void changeCampaignStatus(long id, String newStatus, long advertiserId) throws Exception {
-        String token = jwtTokens.issueAccessToken(advertiserId, List.of("ROLE_ADVERTISER"));
+        String token = accessTokenFor(advertiserId);
         mockMvc.perform(campaignStatusRequest(id, newStatus).header("Authorization", "Bearer " + token))
                 .andExpect(status().isNoContent());
     }

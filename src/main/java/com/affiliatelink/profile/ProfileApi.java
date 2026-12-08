@@ -17,5 +17,7 @@ public interface ProfileApi {
 
     Optional<AccountForLogin> findAccountByEmail(String email);
 
+    Optional<AccountForLogin> findAccountById(Long profileId);
+
     boolean isAccountActive(Long profileId);
 }

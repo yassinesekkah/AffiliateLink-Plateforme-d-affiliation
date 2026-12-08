@@ -1,55 +1,59 @@
 package com.affiliatelink.security.authentication;
 
-import com.affiliatelink.profile.AccountForLogin;
-import com.affiliatelink.profile.ProfileApi;
+import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
 import com.affiliatelink.security.refresh.RefreshTokenService;
 import org.junit.jupiter.api.Test;
-import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-
-import java.util.List;
-import java.util.Optional;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class AuthServiceTest {
-    private final AuthenticationManager manager = mock(AuthenticationManager.class);
-    private final JwtTokenService jwt = mock(JwtTokenService.class);
-    private final ProfileApi profiles = mock(ProfileApi.class);
-    private final RefreshTokenService refresh = mock(RefreshTokenService.class);
-    private final AuthService service = new AuthService(manager, jwt, profiles, refresh);
-    private final String email = "publisher@example.test";
+    private static final String EMAIL = "publisher@example.test";
+    private static final String PASSWORD = "test-password";
+    private final CustomUserDetailsService users = mock();
+    private final JwtService jwt = mock();
+    private final RefreshTokenService refresh = mock();
+    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+    private final AuthService service = new AuthService(manager(), jwt, refresh);
 
     @Test
-    void activeAccountReceivesBothTokens() {
-        authenticatedAccount(true);
-        when(jwt.issueAccessToken(12L, List.of("ROLE_PUBLISHER"))).thenReturn("access");
+    void validPasswordReturnsBothTokens() {
+        when(users.loadUserByUsername(EMAIL)).thenReturn(account(true));
+        when(jwt.generateToken(argThat(auth -> auth.isAuthenticated() && EMAIL.equals(auth.getName()))))
+                .thenReturn("access");
         when(refresh.issueFor(12L)).thenReturn("refresh");
 
-        assertEquals(new LoginResponse("access", "refresh"), service.login(email, "password"));
+        assertEquals(new LoginResponse("access", "refresh"), service.login(EMAIL, PASSWORD));
     }
 
     @Test
-    void inactiveAccountReceivesNoTokens() {
-        authenticatedAccount(false);
-        assertThrows(BadCredentialsException.class, () -> service.login(email, "password"));
+    void disabledAccountReceivesNoTokens() {
+        when(users.loadUserByUsername(EMAIL)).thenReturn(account(false));
+
+        assertThrows(DisabledException.class, () -> service.login(EMAIL, PASSWORD));
         verifyNoInteractions(jwt, refresh);
     }
 
     @Test
-    void rejectedCredentialsProduceNoTokens() {
-        when(manager.authenticate(any())).thenThrow(new BadCredentialsException("Rejected"));
-        assertThrows(BadCredentialsException.class, () -> service.login(email, "invalid"));
-        verifyNoInteractions(profiles, jwt, refresh);
+    void wrongPasswordReceivesNoTokens() {
+        when(users.loadUserByUsername(EMAIL)).thenReturn(account(true));
+
+        assertThrows(BadCredentialsException.class, () -> service.login(EMAIL, "invalid"));
+        verifyNoInteractions(jwt, refresh);
     }
 
-    private void authenticatedAccount(boolean active) {
-        var authentication = UsernamePasswordAuthenticationToken.authenticated(email, null,
-                List.of(new SimpleGrantedAuthority("ROLE_PUBLISHER")));
-        when(manager.authenticate(any())).thenReturn(authentication);
-        when(profiles.findAccountByEmail(email)).thenReturn(Optional.of(new AccountForLogin(12L, email, active)));
+    private ProviderManager manager() {
+        var provider = new DaoAuthenticationProvider(users);
+        provider.setPasswordEncoder(encoder);
+        return new ProviderManager(provider);
+    }
+
+    private ProfileUser account(boolean enabled) {
+        return new ProfileUser(12L, EMAIL, encoder.encode(PASSWORD), enabled, "PUBLISHER");
     }
 }

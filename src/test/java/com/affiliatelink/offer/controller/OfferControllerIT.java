@@ -1,5 +1,7 @@
 package com.affiliatelink.offer.controller;
 
+import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
+
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.dto.OfferRequest;
@@ -33,7 +35,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.mockito.Mockito.*;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -64,7 +66,7 @@ class OfferControllerIT {
         // Given
         when(offerService.create(request(), 10L)).thenReturn(response());
         // When / Then
-        mockMvc.perform(post("/api/offres").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(1))
                 .andExpect(jsonPath("$.advertiserId").value(10))
@@ -98,7 +100,7 @@ class OfferControllerIT {
         // Given
         when(offerService.create(request(), 10L)).thenThrow(new ResourceNotFoundException("Advertiser not found"));
         // When / Then
-        expectProblem(mockMvc.perform(post("/api/offres").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON)),
+        expectProblem(mockMvc.perform(post("/api/offres").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON)),
                 404, "Not Found", "Advertiser not found", "/api/offres");
         verify(offerService).create(request(), 10L);
     }
@@ -108,7 +110,7 @@ class OfferControllerIT {
         // Given
         when(offerService.create(request(), 10L)).thenThrow(new BusinessConflictException("Advertiser is not active"));
         // When / Then
-        expectProblem(mockMvc.perform(post("/api/offres").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON)),
+        expectProblem(mockMvc.perform(post("/api/offres").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON)),
                 409, "Conflict", "Advertiser is not active", "/api/offres");
         verify(offerService).create(request(), 10L);
     }
@@ -140,7 +142,7 @@ class OfferControllerIT {
         // Given
         when(offerService.updateOffer(1L, request(), 10L)).thenReturn(response());
         // When / Then
-        mockMvc.perform(put("/api/offres/1").with(jwt().jwt(token -> token.subject("10")))
+        mockMvc.perform(put("/api/offres/1").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER")))
                         .contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(1))
@@ -165,7 +167,7 @@ class OfferControllerIT {
         // Given
         when(offerService.updateOffer(99L, request(), 10L)).thenThrow(new ResourceNotFoundException("Offer not found 99"));
         // When / Then
-        expectProblem(mockMvc.perform(put("/api/offres/99").with(jwt().jwt(token -> token.subject("10")))
+        expectProblem(mockMvc.perform(put("/api/offres/99").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER")))
                         .contentType(MediaType.APPLICATION_JSON).content(JSON)),
                 404, "Not Found", "Offer not found 99", "/api/offres/99");
         verify(offerService).updateOffer(99L, request(), 10L);

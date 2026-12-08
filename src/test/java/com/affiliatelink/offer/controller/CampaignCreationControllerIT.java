@@ -1,5 +1,7 @@
 package com.affiliatelink.offer.controller;
 
+import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
+
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.dto.CampaignRequest;
@@ -20,7 +22,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import static org.mockito.Mockito.*;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -44,7 +46,7 @@ class CampaignCreationControllerIT {
                 request.startDate(), request.endDate(), request.budget(), request.payoutModel(),
                 request.payoutValue(), CampaignStatus.DRAFT));
         // When / Then
-        mockMvc.perform(post("/api/offres/1/campaigns").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres/1/campaigns").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(2))
                 .andExpect(jsonPath("$.offerId").value(1))
@@ -77,7 +79,7 @@ class CampaignCreationControllerIT {
         // Given
         when(campaignService.create(99L, request(), 10L)).thenThrow(new ResourceNotFoundException("Offer not found: 99"));
         // When / Then
-        mockMvc.perform(post("/api/offres/99/campaigns").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres/99/campaigns").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.title").value("Not Found"))
@@ -92,7 +94,7 @@ class CampaignCreationControllerIT {
         // Given
         when(campaignService.create(1L, request(), 10L)).thenThrow(new BusinessConflictException("Advertiser is not active"));
         // When / Then
-        mockMvc.perform(post("/api/offres/1/campaigns").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres/1/campaigns").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.title").value("Conflict"))

@@ -1,5 +1,7 @@
 package com.affiliatelink.offer.controller;
 
+import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
+
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.dto.CampaignResponse;
@@ -19,7 +21,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.mockito.Mockito.*;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -36,7 +38,7 @@ class CampaignControllerIT {
                 {"status":"ACTIVE"}
                 """;
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/2/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(json))
+        mockMvc.perform(patch("/api/campaigns/2/status").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(json))
                 .andExpect(status().isNoContent())
                 .andExpect(content().string(""));
         verify(campaignService).updateStatus(2L, CampaignStatus.ACTIVE, 10L);
@@ -47,7 +49,7 @@ class CampaignControllerIT {
         // Given
         String json = "{}";
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/2/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON).content(json))
+        mockMvc.perform(patch("/api/campaigns/2/status").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(json))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.title").value("Bad Request"))
@@ -64,7 +66,7 @@ class CampaignControllerIT {
         doThrow(new ResourceNotFoundException("Campaign not found: 99"))
                 .when(campaignService).updateStatus(99L, CampaignStatus.ACTIVE, 10L);
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/99/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(patch("/api/campaigns/99/status").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"ACTIVE\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -81,7 +83,7 @@ class CampaignControllerIT {
         String detail = "Invalid campaign status transition: DRAFT -> ENDED";
         doThrow(new BusinessConflictException(detail)).when(campaignService).updateStatus(2L, CampaignStatus.ENDED, 10L);
         // When / Then
-        mockMvc.perform(patch("/api/campaigns/2/status").with(jwt().jwt(token -> token.subject("10"))).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(patch("/api/campaigns/2/status").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"ENDED\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))

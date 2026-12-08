@@ -1,28 +1,31 @@
 package com.affiliatelink.security.config;
 
-import com.affiliatelink.security.authentication.ActiveAccountJwtValidator;
 import com.affiliatelink.security.authentication.AuthController;
 import com.affiliatelink.security.authentication.AuthService;
+import com.affiliatelink.security.authentication.JwtService;
+import com.affiliatelink.security.authentication.CustomUserDetailsService;
 import com.affiliatelink.security.authentication.LoginResponse;
 import com.affiliatelink.security.refresh.RefreshTokenService;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import io.jsonwebtoken.Jwts;
 import javax.crypto.SecretKey;
 import java.util.Date;
-import org.springframework.security.oauth2.jwt.*;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import javax.crypto.KeyGenerator;
 
@@ -33,30 +36,35 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = AuthController.class,
-        properties = "AFFILIATELINK_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
-@Import(SecurityConfiguration.class)
+@WebMvcTest(controllers = AuthController.class)
+@Import({SecurityConfig.class, JwtService.class})
 @EnableWebSecurity
 class UnauthorizedResponseTest {
     private static final String PATH = "/api/advertisers";
     @Autowired MockMvc mvc;
-    @Autowired SecretKey signingKey;
-    @Autowired JwtAuthenticationConverter converter;
+    @Autowired JwtService jwtService;
     @MockitoBean AuthService authService;
     @MockitoBean RefreshTokenService refreshTokens;
-    @MockitoBean UserDetailsService users;
-    @MockitoBean ActiveAccountJwtValidator activeAccounts;
+    private static final SecretKey SIGNING_KEY = Jwts.SIG.HS256.key().build();
+
+    @DynamicPropertySource
+    static void configureJwtSecret(DynamicPropertyRegistry properties) {
+        properties.add("JWT_SECRET", () -> Base64.getEncoder().encodeToString(SIGNING_KEY.getEncoded()));
+    }
+    @MockitoBean CustomUserDetailsService users;
 
     @Test
-    void jwtRolesAreMappedWithoutAddingAnotherPrefix() {
-        var jwt = Jwt.withTokenValue("test-token").header("alg", "HS256").subject("1")
-                .claim("roles", List.of("ROLE_ADMIN", "ROLE_ADVERTISER", "ROLE_PUBLISHER"))
-                .build();
+    void generatedAccessTokenHasEmailSubjectAndFifteenMinuteLifetime() {
+        String email = "advertiser@example.test";
+        var authentication = new UsernamePasswordAuthenticationToken(
+                email, null, List.of(new SimpleGrantedAuthority("ROLE_ADVERTISER")));
 
-        assertThat(converter.convert(jwt).getAuthorities())
-                .extracting(authority -> authority.getAuthority())
-                .contains("ROLE_ADMIN", "ROLE_ADVERTISER", "ROLE_PUBLISHER")
-                .doesNotContain("ROLE_ROLE_ADMIN", "ROLE_ROLE_ADVERTISER", "ROLE_ROLE_PUBLISHER");
+        String token = jwtService.generateToken(authentication);
+        var claims = Jwts.parser().verifyWith(SIGNING_KEY).build().parseSignedClaims(token).getPayload();
+
+        assertThat(claims.getSubject()).isEqualTo(email);
+        assertThat(claims.getExpiration().getTime() - claims.getIssuedAt().getTime()).isEqualTo(900_000L);
+        assertThat(claims).doesNotContainKeys("roles", "password");
     }
 
     @Test
@@ -110,7 +118,15 @@ class UnauthorizedResponseTest {
 
     @Test
     void expiredToken() throws Exception {
-        expectUnauthorized(get(PATH).header("Authorization", "Bearer " + token(signingKey, Instant.now().minusSeconds(600))));
+        expectUnauthorized(get(PATH).header("Authorization", "Bearer " + token(SIGNING_KEY, Instant.now().minusSeconds(600))));
+    }
+
+    @Test
+    void missingExpirationIsRefused() throws Exception {
+        String token = Jwts.builder().issuer("affiliatelink").subject("advertiser@example.test")
+                .signWith(SIGNING_KEY, Jwts.SIG.HS256).compact();
+        expectUnauthorized(get(PATH).header("Authorization", "Bearer " + token));
+        verifyNoInteractions(users);
     }
 
     @Test
@@ -122,7 +138,7 @@ class UnauthorizedResponseTest {
     }
 
     private String token(SecretKey key, Instant expiry) {
-        return Jwts.builder().issuer("affiliatelink").subject("1")
+        return Jwts.builder().issuer("affiliatelink").subject("advertiser@example.test")
                 .issuedAt(Date.from(expiry.minusSeconds(900))).expiration(Date.from(expiry))
                 .signWith(key, Jwts.SIG.HS256).compact();
     }
