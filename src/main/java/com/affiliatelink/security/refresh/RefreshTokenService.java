@@ -1,10 +1,12 @@
 package com.affiliatelink.security.refresh;
 
-import com.affiliatelink.profile.ProfileApi;
-import com.affiliatelink.security.authentication.JwtTokenService;
+import com.affiliatelink.security.authentication.CustomUserDetailsService;
+import com.affiliatelink.security.authentication.JwtService;
 import com.affiliatelink.security.authentication.LoginResponse;
-import com.affiliatelink.security.credentials.CredentialsRepository;
+import org.springframework.security.authentication.AccountStatusUserDetailsChecker;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,7 +18,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.List;
 
 @Service
 public class RefreshTokenService {
@@ -24,16 +25,14 @@ public class RefreshTokenService {
     private final SecureRandom random = new SecureRandom();
     private final RefreshSessionRepository repository;
 
-    private final ProfileApi profiles;
-    private final CredentialsRepository credentials;
-    private final JwtTokenService jwtTokens;
+    private final CustomUserDetailsService users;
+    private final JwtService jwtService;
 
-    public RefreshTokenService(RefreshSessionRepository repository, ProfileApi profiles,
-                               CredentialsRepository credentials, JwtTokenService jwtTokens) {
+    public RefreshTokenService(RefreshSessionRepository repository, CustomUserDetailsService users,
+                               JwtService jwtService) {
         this.repository = repository;
-        this.profiles = profiles;
-        this.credentials = credentials;
-        this.jwtTokens = jwtTokens;
+        this.users = users;
+        this.jwtService = jwtService;
     }
 
     public String issueFor(Long profileId) {
@@ -48,13 +47,18 @@ public class RefreshTokenService {
         var session = repository.findByTokenHash(hash(refreshToken))
                 .orElseThrow(RefreshTokenService::refreshDenied);
         Instant now = Instant.now();
-        Long profileId = session.profileId();
-        if (session.isExpired(now) || !profiles.isAccountActive(profileId)) {
+        if (session.isExpired(now)) {
             throw refreshDenied();
         }
-        var account = credentials.findByProfileId(profileId)
-                .orElseThrow(RefreshTokenService::refreshDenied);
-        String accessToken = jwtTokens.issueAccessToken(profileId, List.of("ROLE_" + account.getRole().name()));
+        String accessToken;
+        try {
+            var user = users.loadUserByProfileId(session.profileId());
+            new AccountStatusUserDetailsChecker().check(user);
+            var authentication = new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
+            accessToken = jwtService.generateToken(authentication);
+        } catch (AuthenticationException exception) {
+            throw refreshDenied();
+        }
         String replacement = generateToken();
         session.rotate(hash(replacement), now.plus(TOKEN_LIFETIME));
         return new LoginResponse(accessToken, replacement);

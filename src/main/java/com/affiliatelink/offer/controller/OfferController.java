@@ -12,7 +12,6 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -33,8 +32,8 @@ public class OfferController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public OfferResponse createOffer(@Valid @RequestBody OfferRequest request,
-                                     @AuthenticationPrincipal Jwt jwt) {
-        return offerService.create(request, Long.valueOf(jwt.getSubject()));
+                                     @AuthenticationPrincipal(expression = "profileId") Long profileId) {
+        return offerService.create(request, profileId);
     }
 
     @GetMapping
@@ -57,14 +56,14 @@ public class OfferController {
 
     @PutMapping("/{id}")
     public OfferResponse updateOffer(@PathVariable Long id, @RequestBody @Valid OfferRequest request,
-                                     @AuthenticationPrincipal Jwt jwt) {
-        return offerService.updateOffer(id, request, Long.valueOf(jwt.getSubject()));
+                                     @AuthenticationPrincipal(expression = "profileId") Long profileId) {
+        return offerService.updateOffer(id, request, profileId);
     }
 
     @PostMapping("{offerId}/campaigns")
     @ResponseStatus(HttpStatus.CREATED)
     public CampaignResponse createCampaign(@PathVariable Long offerId, @RequestBody @Valid CampaignRequest request,
-                                           @AuthenticationPrincipal Jwt jwt) {
-        return campaignService.create(offerId, request, Long.valueOf(jwt.getSubject()));
+                                           @AuthenticationPrincipal(expression = "profileId") Long profileId) {
+        return campaignService.create(offerId, request, profileId);
     }
 }

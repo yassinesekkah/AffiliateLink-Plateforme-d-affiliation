@@ -60,11 +60,16 @@ public class ProfileApiImpl implements ProfileApi {
     @Override
     public Optional<AccountForLogin> findAccountByEmail(String email) {
         return profileRepository.findByEmail(email)
-                .map(p -> new AccountForLogin(
-                        p.getId(),
-                        p.getEmail(),
-                        p.getStatus() == AccountStatus.ACTIVE
-                ));
+                .map(this::toAccountForLogin);
+    }
+
+    @Override
+    public Optional<AccountForLogin> findAccountById(Long profileId) {
+        return profileRepository.findById(profileId).map(this::toAccountForLogin);
+    }
+
+    private AccountForLogin toAccountForLogin(Profile profile) {
+        return new AccountForLogin(profile.getId(), profile.getEmail(), profile.getStatus() == AccountStatus.ACTIVE);
     }
 
     @Override

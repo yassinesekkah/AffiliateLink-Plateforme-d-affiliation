@@ -17,7 +17,7 @@ class RefreshTokenServiceTest {
     @Test
     void issuesIndependentTokensAndSavesTheirHashesForTheProfile() throws Exception {
         var repository = mock(RefreshSessionRepository.class);
-        var service = new RefreshTokenService(repository, mock(), mock(), mock());
+        var service = new RefreshTokenService(repository, mock(), mock());
         var earliestExpiry = Instant.now().plus(Duration.ofDays(7));
 
         String first = service.issueFor(12L);
