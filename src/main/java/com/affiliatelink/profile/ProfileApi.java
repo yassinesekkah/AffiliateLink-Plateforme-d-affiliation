@@ -20,4 +20,6 @@ public interface ProfileApi {
     Optional<AccountForLogin> findAccountById(Long profileId);
 
     boolean isAccountActive(Long profileId);
+
+    boolean isPublisherActive(Long publisherId);
 }

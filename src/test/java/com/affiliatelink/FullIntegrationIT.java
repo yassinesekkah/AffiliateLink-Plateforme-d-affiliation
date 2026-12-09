@@ -1,6 +1,7 @@
 package com.affiliatelink;
 
 import com.jayway.jsonpath.JsonPath;
+import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
 import com.affiliatelink.security.authentication.JwtService;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import com.affiliatelink.security.refresh.RefreshTokenService;
@@ -65,8 +66,87 @@ class FullIntegrationIT {
     void cleanDatabase() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webContext).apply(springSecurity()).build();
         // All HTTP requests commit normally; reset only the disposable test database.
-        jdbc.execute("TRUNCATE TABLE offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
+        jdbc.execute("TRUNCATE TABLE affiliate_participations, offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
                 + "security_credentials, profile_publishers, profile_advertisers, profile_profiles RESTART IDENTITY CASCADE");
+    }
+
+    @Test
+    void publishersJoinActiveCampaignWithDistinctLinksAndCannotJoinTwice() throws Exception {
+        long advertiser = activeAdvertiser("participation-owner@example.test");
+        long campaign = createCampaign(createOffer(advertiser, "Campaign offer", "GAMING"), advertiser, "Campaign");
+        changeCampaignStatus(campaign, "ACTIVE", advertiser);
+        long publisher = activePublisher("participation-first@example.test");
+        long otherPublisher = activePublisher("participation-second@example.test");
+
+        var first = mockMvc.perform(joinRequest(campaign, publisher).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"publisherId\":" + otherPublisher + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.campaignId").value(campaign));
+        var second = mockMvc.perform(joinRequest(campaign, otherPublisher))
+                .andExpect(status().isCreated());
+
+        String firstLink = JsonPath.read(first.andReturn().getResponse().getContentAsString(), "$.affiliateLink");
+        String secondLink = JsonPath.read(second.andReturn().getResponse().getContentAsString(), "$.affiliateLink");
+        String code = jdbc.queryForObject("SELECT link_code FROM affiliate_participations WHERE publisher_id = ? AND campaign_id = ? AND active",
+                String.class, publisher, campaign);
+        assertThat(firstLink).endsWith("/r/" + code).isNotEqualTo(secondLink);
+        mockMvc.perform(joinRequest(campaign, publisher))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(409));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_participations", Long.class)).isEqualTo(2L);
+    }
+
+    @Test
+    void participationRejectsMissingTokenWrongRolePendingPublisherAndInactiveCampaign() throws Exception {
+        long advertiser = activeAdvertiser("participation-owner@example.test");
+        long campaign = createCampaign(createOffer(advertiser, "Campaign offer", "GAMING"), advertiser, "Campaign");
+        changeCampaignStatus(campaign, "ACTIVE", advertiser);
+        long publisher = activePublisher("participation-active@example.test");
+        long pending = registerPublisher("participation-pending@example.test");
+
+        mockMvc.perform(post("/api/campaigns/{id}/participations", campaign))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(joinRequest(campaign, advertiser))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(joinRequest(campaign, pending))
+                .andExpect(status().isUnauthorized());
+        // Simulate an existing authenticated context to exercise the service's second status check.
+        mockMvc.perform(post("/api/campaigns/{id}/participations", campaign)
+                        .with(user(new ProfileUser(pending, "participation-pending@example.test", "unused", true, "PUBLISHER"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Seul un publisher actif peut participer."));
+        changeCampaignStatus(campaign, "PAUSED", advertiser);
+        mockMvc.perform(joinRequest(campaign, publisher))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("La campagne n'est pas active."));
+        mockMvc.perform(joinRequest(Long.MAX_VALUE, publisher))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_participations", Long.class)).isZero();
+    }
+
+    @Test
+    void concurrentParticipationRequestsCreateExactlyOneParticipation() throws Exception {
+        long advertiser = activeAdvertiser("participation-owner@example.test");
+        long campaign = createCampaign(createOffer(advertiser, "Campaign offer", "GAMING"), advertiser, "Campaign");
+        changeCampaignStatus(campaign, "ACTIVE", advertiser);
+        long publisher = activePublisher("participation-concurrent@example.test");
+        var request = HttpRequest.newBuilder(localUri("/api/campaigns/" + campaign + "/participations"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + accessTokenFor(publisher))
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+
+        var first = client.sendAsync(request, HttpResponse.BodyHandlers.discarding());
+        var second = client.sendAsync(request, HttpResponse.BodyHandlers.discarding());
+
+        assertThat(List.of(first.get(20, TimeUnit.SECONDS).statusCode(), second.get(20, TimeUnit.SECONDS).statusCode()))
+                .containsExactlyInAnyOrder(201, 409);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_participations", Long.class)).isEqualTo(1L);
+    }
+
+    private MockHttpServletRequestBuilder joinRequest(long campaign, long profileId) {
+        return post("/api/campaigns/{id}/participations", campaign)
+                .header("Authorization", "Bearer " + accessTokenFor(profileId));
     }
 
     @Test
@@ -638,13 +718,17 @@ class FullIntegrationIT {
     }
 
     private long activePublisher(String email) throws Exception {
-        long id = id(mockMvc.perform(post("/api/publishers").contentType(MediaType.APPLICATION_JSON)
+        long id = registerPublisher(email);
+        changeProfileStatus(id, "ACTIVE");
+        return id;
+    }
+
+    private long registerPublisher(String email) throws Exception {
+        return id(mockMvc.perform(post("/api/publishers").contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"email":"%s","password":"%s","firstName":"Test","lastName":"Publisher","niche":"GAMING"}
                                 """.formatted(email, TEST_PASSWORD)))
                 .andExpect(status().isCreated()));
-        changeProfileStatus(id, "ACTIVE");
-        return id;
     }
 
     private MockHttpServletRequestBuilder statusChangeRequest(long id, String newStatus) {
