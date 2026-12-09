@@ -2,6 +2,7 @@ package com.affiliatelink.offer.service;
 
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
+import com.affiliatelink.offer.OfferApi;
 import com.affiliatelink.offer.dto.CampaignRequest;
 import com.affiliatelink.offer.dto.CampaignResponse;
 import com.affiliatelink.offer.dto.OfferWithCampaingCount;
@@ -26,7 +27,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 @Service
-public class CampaignService {
+public class CampaignService implements OfferApi {
 
     private final OfferRepository offerRepository;
     private final CampaignRepository campaignRepository;
@@ -39,6 +40,14 @@ public class CampaignService {
         this.campaignRepository = campaignRepository;
         this.profileApi = profileApi;
         this.campaignMapper = campaignMapper;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isCampaignActive(Long campaignId) {
+        return campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResourceNotFoundException("Campagne introuvable."))
+                .getStatus() == CampaignStatus.ACTIVE;
     }
 
     @Transactional

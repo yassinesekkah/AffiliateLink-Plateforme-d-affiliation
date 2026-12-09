@@ -49,6 +49,7 @@ public class SecurityConfig {
                                 "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/admin/profiles/{id}/status").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/offres", "/api/offres/{offerId}/campaigns").hasRole("ADVERTISER")
+                        .requestMatchers(HttpMethod.POST, "/api/campaigns/{id}/participations").hasRole("PUBLISHER")
                         .requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasRole("ADVERTISER")
                         .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status").hasRole("ADVERTISER")
                         .anyRequest().authenticated())

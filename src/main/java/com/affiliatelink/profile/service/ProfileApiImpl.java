@@ -13,6 +13,7 @@ import com.affiliatelink.profile.entity.Advertiser;
 import com.affiliatelink.profile.entity.Profile;
 import com.affiliatelink.profile.repository.AdvertiserRepository;
 import com.affiliatelink.profile.repository.ProfileRepository;
+import com.affiliatelink.profile.repository.PublisherRepository;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
@@ -24,12 +25,21 @@ public class ProfileApiImpl implements ProfileApi {
     private final AdvertiserService advertiserService;
     private final PublisherService publisherService;
     private final ProfileRepository profileRepository;
+    private final PublisherRepository publisherRepository;
 
-    public ProfileApiImpl(AdvertiserRepository advertiserRepository, AdvertiserService advertiserService, PublisherService publisherService, ProfileRepository profileRepository) {
+    public ProfileApiImpl(AdvertiserRepository advertiserRepository, AdvertiserService advertiserService,
+                          PublisherService publisherService, ProfileRepository profileRepository,
+                          PublisherRepository publisherRepository) {
         this.advertiserRepository = advertiserRepository;
         this.advertiserService = advertiserService;
         this.publisherService = publisherService;
         this.profileRepository = profileRepository;
+        this.publisherRepository = publisherRepository;
+    }
+
+    @Override
+    public boolean isPublisherActive(Long publisherId) {
+        return publisherRepository.existsByIdAndStatus(publisherId, AccountStatus.ACTIVE);
     }
 
     @Override
