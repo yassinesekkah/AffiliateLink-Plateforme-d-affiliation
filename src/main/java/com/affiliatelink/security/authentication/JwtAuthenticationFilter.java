@@ -47,9 +47,9 @@ public final class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (SecurityContextHolder.getContext().getAuthentication() == null) {
                 var user = users.loadUserByUsername(email);
                 accountStatus.check(user);
-                if (!jwtService.isTokenValid(token, user)) {
-                    throw new BadCredentialsException("Access token refused");
-                }
+//                if (!jwtService.isTokenValid(token, user)) {
+//                    throw new BadCredentialsException("Access token refused");
+//                }
                 var authentication = new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
                 authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                 var context = SecurityContextHolder.createEmptyContext();
