@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class CampaignService implements OfferApi {
@@ -48,6 +49,13 @@ public class CampaignService implements OfferApi {
         return campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResourceNotFoundException("Campagne introuvable."))
                 .getStatus() == CampaignStatus.ACTIVE;
+    }
+
+    @Override
+    public Optional<String> findActiveCampaignLandingUrl(Long campaignId) {
+        return campaignRepository.findById(campaignId)
+                .filter(c -> c.getStatus() == CampaignStatus.ACTIVE)
+                .map(c -> c.getOffer().getLandingUrl());
     }
 
     @Transactional
