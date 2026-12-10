@@ -1,0 +1,76 @@
+package com.affiliatelink.affiliate.service;
+
+import com.affiliatelink.affiliate.entity.AffiliateClick;
+import com.affiliatelink.affiliate.repository.AffiliateClickRepository;
+import com.affiliatelink.affiliate.repository.ParticipationRepository;
+import com.affiliatelink.common.exception.ResourceNotFoundException;
+import com.affiliatelink.offer.OfferApi;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+
+@Service
+public class ClickService {
+
+    private static final Duration BILLING_WINDOW = Duration.ofMinutes(10);
+
+    private final ParticipationRepository participations;
+    private final AffiliateClickRepository clicks;
+    private final OfferApi offers;
+    private final ClickIpHasher ipHasher;
+
+    public ClickService(ParticipationRepository participations,
+                        AffiliateClickRepository clicks,
+                        OfferApi offers,
+                        ClickIpHasher ipHasher) {
+        this.participations = participations;
+        this.clicks = clicks;
+        this.offers = offers;
+        this.ipHasher = ipHasher;
+    }
+
+    @Transactional
+    public URI registerClick(String linkCode, String ipAddress) {
+        var participation = participations.findByLinkCodeAndActiveTrue(linkCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Lien introuvable."));
+
+        String landingUrl = offers.findActiveCampaignLandingUrl(participation.getCampaignId())
+                .orElseThrow(() -> new ResourceNotFoundException("Lien indisponible."));
+
+        Instant now = Instant.now();
+        Instant cutoff = now.minus(BILLING_WINDOW);
+        String ipHash = ipHasher.hash(linkCode, ipAddress);
+
+        boolean hasRecentBillableClick =
+                clicks.existsByParticipationIdAndIpHashAndBillableTrueAndClickedAtAfter(
+                        participation.getId(), ipHash, cutoff);
+
+        boolean billable = !hasRecentBillableClick;
+        UUID clickId = UUID.randomUUID();
+        URI redirect = buildRedirect(landingUrl, clickId);
+
+        clicks.save(new AffiliateClick(clickId, participation.getId(), ipHash, billable, now));
+
+        return redirect;
+    }
+
+    private URI buildRedirect(String landingUrl, UUID clickId) {
+        URI destination = URI.create(landingUrl);
+        String scheme = destination.getScheme();
+
+        if (destination.getHost() == null
+                || !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))) {
+            throw new ResourceNotFoundException("Lien indisponible.");
+        }
+
+        return UriComponentsBuilder.fromUri(destination)
+                .replaceQueryParam("aff_click_id", clickId.toString())
+                .build(true)
+                .toUri();
+    }
+}
