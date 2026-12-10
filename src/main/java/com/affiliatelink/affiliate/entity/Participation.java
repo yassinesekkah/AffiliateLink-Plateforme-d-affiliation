@@ -45,4 +45,8 @@ public class Participation {
     public String getLinkCode() {
         return linkCode;
     }
+
+    public Long getCampaignId(){
+        return campaignId;
+    }
 }
