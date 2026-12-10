@@ -15,6 +15,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -23,6 +25,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import tools.jackson.databind.ObjectMapper;
 
@@ -52,6 +55,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/campaigns/{id}/participations").hasRole("PUBLISHER")
                         .requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasRole("ADVERTISER")
                         .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status").hasRole("ADVERTISER")
+                        .requestMatchers(HttpMethod.GET, "/api/advertisers/{id}").access(adminOrProfileOwner())
+                        .requestMatchers(HttpMethod.GET, "/api/publishers/{id}").access(adminOrProfileOwner())
+                        .requestMatchers(HttpMethod.GET, "/api/publishers", "/api/advertisers").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.HEAD, "/api/publishers, /api/advertisers/").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(apiEntryPoint)
@@ -99,5 +106,21 @@ public class SecurityConfig {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         mapper.writeValue(response.getOutputStream(), problem);
+    }
+
+    private AuthorizationManager<RequestAuthorizationContext> adminOrProfileOwner() {
+        return (authentication, context) -> {
+            var current = authentication.get();
+
+            boolean admin = current.getAuthorities().stream()
+                    .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+
+            String requestedId = context.getVariables().get("id");
+
+            boolean owner = current.getPrincipal() instanceof CustomUserDetailsService.ProfileUser user
+                    && user.getProfileId().toString().equals(requestedId);
+
+            return new AuthorizationDecision(admin || owner);
+        };
     }
 }
