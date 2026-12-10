@@ -1,0 +1,161 @@
+{
+  "info": {
+    "name": "AffiliateLink — US1 Participation",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Exécuter dans l’ordre avec un publisher actif qui n’a pas encore rejoint activeCampaignId, une campagne active, une campagne en pause et un advertiser actif. Renseigner les tokens dans un environnement local."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "activeCampaignId",
+      "value": ""
+    },
+    {
+      "key": "pausedCampaignId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Rejoindre une campagne active",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{publisherToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "url": "{{baseUrl}}/api/campaigns/{{activeCampaignId}}/participations"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "pm.test(\"Lien d’affiliation créé\", () => pm.expect(pm.response.json().affiliateLink).to.include(\"/r/\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rejouer la même participation",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{publisherToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "url": "{{baseUrl}}/api/campaigns/{{activeCampaignId}}/participations"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"ProblemDetail\", () => pm.expect(pm.response.json().status).to.eql(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Campagne en pause",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{publisherToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "url": "{{baseUrl}}/api/campaigns/{{pausedCampaignId}}/participations"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"ProblemDetail\", () => pm.expect(pm.response.json().status).to.eql(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Advertiser refusé",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{advertiserToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "url": "{{baseUrl}}/api/campaigns/{{activeCampaignId}}/participations"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));",
+              "pm.test(\"ProblemDetail\", () => pm.expect(pm.response.json().status).to.eql(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Requête sans token",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "noauth"
+        },
+        "url": "{{baseUrl}}/api/campaigns/{{activeCampaignId}}/participations"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+              "pm.test(\"ProblemDetail\", () => pm.expect(pm.response.json().status).to.eql(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

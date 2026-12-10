@@ -1,5 +1,7 @@
 package com.affiliatelink.offer.controller;
 
+import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
+
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.dto.OfferRequest;
@@ -12,6 +14,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -26,11 +35,23 @@ import java.util.List;
 import java.util.Set;
 
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(OfferController.class)
+@Import(OfferControllerIT.TestSecurity.class)
 class OfferControllerIT {
+    @TestConfiguration
+    @EnableWebSecurity
+    static class TestSecurity {
+        @Bean
+        SecurityFilterChain testFilterChain(HttpSecurity http) throws Exception {
+            return http.csrf(AbstractHttpConfigurer::disable)
+                    .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                    .build();
+        }
+    }
     @Autowired MockMvc mockMvc;
     @MockitoBean OfferService offerService;
     @MockitoBean CampaignService campaignService;
@@ -43,9 +64,9 @@ class OfferControllerIT {
     @Test
     void createOfferShouldReturn201WithCreatedOffer() throws Exception {
         // Given
-        when(offerService.create(request())).thenReturn(response());
+        when(offerService.create(request(), 10L)).thenReturn(response());
         // When / Then
-        mockMvc.perform(post("/api/offres").contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(post("/api/offres").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(1))
                 .andExpect(jsonPath("$.advertiserId").value(10))
@@ -53,7 +74,7 @@ class OfferControllerIT {
                 .andExpect(jsonPath("$.landingUrl").value("https://example.com"))
                 .andExpect(jsonPath("$.niche").value("GAMING"))
                 .andExpect(jsonPath("$.tags[0]").value("gaming"));
-        verify(offerService).create(request());
+        verify(offerService).create(request(), 10L);
         verifyNoInteractions(campaignService);
     }
 
@@ -77,21 +98,21 @@ class OfferControllerIT {
     @Test
     void createOfferShouldReturn404WhenAdvertiserDoesNotExist() throws Exception {
         // Given
-        when(offerService.create(request())).thenThrow(new ResourceNotFoundException("Advertiser not found"));
+        when(offerService.create(request(), 10L)).thenThrow(new ResourceNotFoundException("Advertiser not found"));
         // When / Then
-        expectProblem(mockMvc.perform(post("/api/offres").contentType(MediaType.APPLICATION_JSON).content(JSON)),
+        expectProblem(mockMvc.perform(post("/api/offres").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON)),
                 404, "Not Found", "Advertiser not found", "/api/offres");
-        verify(offerService).create(request());
+        verify(offerService).create(request(), 10L);
     }
 
     @Test
     void createOfferShouldReturn409WhenAdvertiserIsInactive() throws Exception {
         // Given
-        when(offerService.create(request())).thenThrow(new BusinessConflictException("Advertiser is not active"));
+        when(offerService.create(request(), 10L)).thenThrow(new BusinessConflictException("Advertiser is not active"));
         // When / Then
-        expectProblem(mockMvc.perform(post("/api/offres").contentType(MediaType.APPLICATION_JSON).content(JSON)),
+        expectProblem(mockMvc.perform(post("/api/offres").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER"))).contentType(MediaType.APPLICATION_JSON).content(JSON)),
                 409, "Conflict", "Advertiser is not active", "/api/offres");
-        verify(offerService).create(request());
+        verify(offerService).create(request(), 10L);
     }
 
     @Test
@@ -119,14 +140,15 @@ class OfferControllerIT {
     @Test
     void updateOfferShouldReturnUpdatedOffer() throws Exception {
         // Given
-        when(offerService.updateOffer(1L, request())).thenReturn(response());
+        when(offerService.updateOffer(1L, request(), 10L)).thenReturn(response());
         // When / Then
-        mockMvc.perform(put("/api/offres/1").contentType(MediaType.APPLICATION_JSON).content(JSON))
+        mockMvc.perform(put("/api/offres/1").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER")))
+                        .contentType(MediaType.APPLICATION_JSON).content(JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(1))
                 .andExpect(jsonPath("$.title").value("Gaming offer"))
                 .andExpect(jsonPath("$.tags[0]").value("gaming"));
-        verify(offerService).updateOffer(1L, request());
+        verify(offerService).updateOffer(1L, request(), 10L);
     }
 
     @Test
@@ -143,11 +165,12 @@ class OfferControllerIT {
     @Test
     void updateOfferShouldReturn404WhenOfferDoesNotExist() throws Exception {
         // Given
-        when(offerService.updateOffer(99L, request())).thenThrow(new ResourceNotFoundException("Offer not found 99"));
+        when(offerService.updateOffer(99L, request(), 10L)).thenThrow(new ResourceNotFoundException("Offer not found 99"));
         // When / Then
-        expectProblem(mockMvc.perform(put("/api/offres/99").contentType(MediaType.APPLICATION_JSON).content(JSON)),
+        expectProblem(mockMvc.perform(put("/api/offres/99").with(user(new ProfileUser(10L, "advertiser@example.test", "test-hash", true, "ADVERTISER")))
+                        .contentType(MediaType.APPLICATION_JSON).content(JSON)),
                 404, "Not Found", "Offer not found 99", "/api/offres/99");
-        verify(offerService).updateOffer(99L, request());
+        verify(offerService).updateOffer(99L, request(), 10L);
     }
 
     @Test

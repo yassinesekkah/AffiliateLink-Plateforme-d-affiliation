@@ -2,6 +2,7 @@ package com.affiliatelink.offer.service;
 
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
+import com.affiliatelink.offer.OfferApi;
 import com.affiliatelink.offer.dto.CampaignRequest;
 import com.affiliatelink.offer.dto.CampaignResponse;
 import com.affiliatelink.offer.dto.OfferWithCampaingCount;
@@ -17,6 +18,7 @@ import com.affiliatelink.profile.ProfileApi;
 import org.aspectj.weaver.tools.cache.CacheStatistics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +27,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 @Service
-public class CampaignService {
+public class CampaignService implements OfferApi {
 
     private final OfferRepository offerRepository;
     private final CampaignRepository campaignRepository;
@@ -40,14 +42,26 @@ public class CampaignService {
         this.campaignMapper = campaignMapper;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isCampaignActive(Long campaignId) {
+        return campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResourceNotFoundException("Campagne introuvable."))
+                .getStatus() == CampaignStatus.ACTIVE;
+    }
+
     @Transactional
-    public CampaignResponse create(Long offerId, CampaignRequest request){
+    public CampaignResponse create(Long offerId, CampaignRequest request, Long advertiserId) {
 
         //fetch offer with offerId
         Offer offer = offerRepository.findById(offerId)
                 .orElseThrow(()->
                         new ResourceNotFoundException("Offer not found: " + offerId)
                 );
+
+        if (!advertiserId.equals(offer.getAdvertiserId())) {
+            throw new AccessDeniedException("Accès refusé");
+        }
 
         //verifie l'advertiser
         AdvertiserVerification result = profileApi.verifyAdvertiser(offer.getAdvertiserId());
@@ -126,12 +140,16 @@ public class CampaignService {
     }
 
     @Transactional
-    public void updateStatus(Long id, CampaignStatus newStatus) {
+    public void updateStatus(Long id, CampaignStatus newStatus, Long advertiserId) {
 
         Campaign campaign = campaignRepository.findById(id)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Campaign not found: " + id)
                 );
+
+        if (!advertiserId.equals(campaign.getOffer().getAdvertiserId())) {
+            throw new AccessDeniedException("Accès refusé");
+        }
 
         CampaignStatus currentStatus = campaign.getStatus();
 

@@ -7,6 +7,7 @@ import com.affiliatelink.offer.service.CampaignService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -32,8 +33,9 @@ public class CampaignController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void updateStatus(
             @PathVariable Long id,
-            @Valid @RequestBody CampaignStatusRequest request
+            @Valid @RequestBody CampaignStatusRequest request,
+            @AuthenticationPrincipal(expression = "profileId") Long profileId
     ) {
-        campaignService.updateStatus(id, request.status());
+        campaignService.updateStatus(id, request.status(), profileId);
     }
 }
