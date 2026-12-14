@@ -19,12 +19,15 @@ import java.util.UUID;
 
 @Service
 public class JwtService {
+    public static final String POSTBACK_SCOPE = "postback:write";
     private static final String ISSUER = "affiliatelink";
+    private static final String POSTBACK_ISSUER = "affiliatelink-postback";
     private static final Duration ACCESS_TOKEN_LIFETIME = Duration.ofMinutes(15);
 
     private final String encodedSecret;
     private final SecretKey signingKey;
     private final JwtParser parser;
+    private final JwtParser postbackParser;
 
     public JwtService(@Value("${JWT_SECRET:${AFFILIATELINK_JWT_SECRET}}") String encodedSecret) {
         this.encodedSecret = encodedSecret;
@@ -33,6 +36,12 @@ public class JwtService {
                 .verifyWith(signingKey)
                 .sig().clear().add(Jwts.SIG.HS256).and()
                 .requireIssuer(ISSUER)
+                .build();
+        this.postbackParser = Jwts.parser()
+                .verifyWith(signingKey)
+                .sig().clear().add(Jwts.SIG.HS256).and()
+                .requireIssuer(POSTBACK_ISSUER)
+                .require("scope", POSTBACK_SCOPE)
                 .build();
     }
 
@@ -50,6 +59,27 @@ public class JwtService {
                 .expiration(Date.from(now.plus(ACCESS_TOKEN_LIFETIME)))
                 .signWith(signingKey, Jwts.SIG.HS256)
                 .compact();
+    }
+
+    public String generatePostbackToken(Long advertiserId, UUID jti, Instant issuedAt, Instant expiresAt) {
+        return Jwts.builder()
+                .issuer(POSTBACK_ISSUER)
+                .subject(advertiserId.toString())
+                .id(jti.toString())
+                .claim("scope", POSTBACK_SCOPE)
+                .issuedAt(Date.from(issuedAt))
+                .expiration(Date.from(expiresAt))
+                .signWith(signingKey, Jwts.SIG.HS256)
+                .compact();
+    }
+
+    public Claims parsePostbackToken(String token) {
+        Claims claims = postbackParser.parseSignedClaims(token).getPayload();
+        if (claims.getExpiration() == null || !claims.getExpiration().after(new Date())
+                || claims.getId() == null || claims.getSubject() == null) {
+            throw new JwtException("Invalid postback token claims");
+        }
+        return claims;
     }
 
     private Claims extractAllClaims(String token) {

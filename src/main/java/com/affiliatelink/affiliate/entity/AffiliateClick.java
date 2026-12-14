@@ -38,4 +38,12 @@ public class AffiliateClick {
         this.billable = billable;
         this.clickedAt = clickedAt;
     }
+
+    public Long getParticipationId() {
+        return participationId;
+    }
+
+    public Instant getClickedAt() {
+        return clickedAt;
+    }
 }
