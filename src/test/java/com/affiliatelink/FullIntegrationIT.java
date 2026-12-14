@@ -31,6 +31,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
 
@@ -66,8 +67,171 @@ class FullIntegrationIT {
     void cleanDatabase() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webContext).apply(springSecurity()).build();
         // All HTTP requests commit normally; reset only the disposable test database.
-        jdbc.execute("TRUNCATE TABLE affiliate_participations, offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
+        jdbc.execute("TRUNCATE TABLE affiliate_conversions, affiliate_participations, offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
                 + "security_credentials, profile_publishers, profile_advertisers, profile_profiles RESTART IDENTITY CASCADE");
+    }
+
+    @Test
+    void advertiserCanIssueAPostbackTokenForTheirOwnProfile() throws Exception {
+        long advertiser = activeAdvertiser("postback-owner@example.test");
+        long other = activeAdvertiser("postback-other@example.test");
+        var result = mockMvc.perform(post("/api/advertisers/me/postback-tokens")
+                        .header("Authorization", "Bearer " + accessTokenFor(advertiser))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"advertiserId\":" + other + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.expiresAt").isNotEmpty())
+                .andReturn();
+
+        String json = result.getResponse().getContentAsString();
+        UUID jti = UUID.fromString(JsonPath.read(json, "$.jti"));
+        assertThat(jdbc.queryForObject("SELECT advertiser_id FROM security_postback_tokens WHERE jti = ?",
+                Long.class, jti)).isEqualTo(advertiser);
+
+        String technicalToken = JsonPath.read(json, "$.token");
+        mockMvc.perform(post("/api/advertisers/me/postback-tokens")
+                        .header("Authorization", "Bearer " + technicalToken))
+                .andExpect(status().isUnauthorized());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_postback_tokens", Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void creatingAPostbackTokenRequiresAnAdvertiserLoginToken() throws Exception {
+        long publisher = activePublisher("postback-publisher@example.test");
+        mockMvc.perform(post("/api/advertisers/me/postback-tokens"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/advertisers/me/postback-tokens")
+                        .header("Authorization", "Bearer " + accessTokenFor(publisher)))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_postback_tokens", Long.class)).isZero();
+    }
+
+    @Test
+    void postbackRouteRequiresAnActiveStoredTechnicalToken() throws Exception {
+        long advertiser = activeAdvertiser("postback-validation@example.test");
+        String loginToken = accessTokenFor(advertiser);
+        String issued = mockMvc.perform(post("/api/advertisers/me/postback-tokens")
+                        .header("Authorization", "Bearer " + loginToken))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String technicalToken = JsonPath.read(issued, "$.token");
+        UUID jti = UUID.fromString(JsonPath.<String>read(issued, "$.jti"));
+
+        mockMvc.perform(post("/api/v1/postbacks")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/postbacks").header("Authorization", "Bearer " + loginToken))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/postbacks")
+                        .header("Authorization", "Bearer " + technicalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"clickId":"550e8400-e29b-41d4-a716-446655440000",
+                                 "orderId":"CMD-1001","type":"SALE"}
+                                """))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+        mockMvc.perform(post("/api/v1/postbacks")
+                        .header("Authorization", "Bearer " + technicalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.clickId").exists())
+                .andExpect(jsonPath("$.errors.orderId").exists())
+                .andExpect(jsonPath("$.errors.type").exists());
+        var invalidType = HttpRequest.newBuilder(localUri("/api/v1/postbacks"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + technicalToken)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"clickId":"550e8400-e29b-41d4-a716-446655440000",
+                         "orderId":"CMD-1001","type":"CPC"}
+                        """))
+                .build();
+        var invalidTypeResponse = client.send(invalidType, HttpResponse.BodyHandlers.ofString());
+        assertThat(invalidTypeResponse.statusCode()).isEqualTo(400);
+        assertThat(JsonPath.<String>read(invalidTypeResponse.body(), "$.instance")).isEqualTo("/api/v1/postbacks");
+
+        assertThat(jdbc.update("UPDATE security_postback_tokens SET revoked_at = now() WHERE jti = ?", jti))
+                .isEqualTo(1);
+        mockMvc.perform(post("/api/v1/postbacks").header("Authorization", "Bearer " + technicalToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
+    @Test
+    void conversionChecksOwnershipWindowAndTypeBeforeSaving() throws Exception {
+        long owner = activeAdvertiser("conversion-owner@example.test");
+        long other = activeAdvertiser("conversion-other@example.test");
+        UUID clickId = seedConversionClick(owner, "0 minutes");
+        UUID oldClick = seedConversionClick(owner, "31 days");
+        String ownerToken = issuePostbackToken(owner);
+        String otherToken = issuePostbackToken(other);
+
+        mockMvc.perform(conversionPost(otherToken, clickId, "CMD-101", "SALE"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(conversionPost(ownerToken, oldClick, "CMD-101", "SALE"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("La fenêtre d'attribution est dépassée."));
+        mockMvc.perform(conversionPost(ownerToken, clickId, "CMD-101", "SIGNUP"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Type de conversion incompatible avec la campagne."));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isZero();
+    }
+
+    @Test
+    void concurrentReplaysReturnTheSameConversion() throws Exception {
+        long owner = activeAdvertiser("conversion-concurrent@example.test");
+        UUID clickId = seedConversionClick(owner, "0 minutes");
+        String token = issuePostbackToken(owner);
+        var request = HttpRequest.newBuilder(localUri("/api/v1/postbacks"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(conversionJson(clickId, "CMD-102", "SALE")))
+                .build();
+
+        var first = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        var second = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        var responses = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
+        assertThat(responses).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 201);
+        String conversionId = JsonPath.read(responses.get(0).body(), "$.id");
+        assertThat(JsonPath.<String>read(responses.get(1).body(), "$.id")).isEqualTo(conversionId);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions WHERE advertiser_id = ?", Long.class, owner))
+                .isEqualTo(1L);
+        mockMvc.perform(conversionPost(token, UUID.randomUUID(), "CMD-102", "SALE"))
+                .andExpect(status().isConflict());
+    }
+
+    private UUID seedConversionClick(long owner, String age) throws Exception {
+        long publisher = activePublisher(UUID.randomUUID() + "@example.test");
+        long campaign = createCampaign(createOffer(owner, "Postback offer", "GAMING"), owner, "Postback campaign");
+        jdbc.update("UPDATE offer_campaigns SET payout_model = 'CPA_FIXED', status = 'ACTIVE' WHERE id = ?", campaign);
+        long participation = id(mockMvc.perform(joinRequest(campaign, publisher)).andExpect(status().isCreated()));
+        UUID clickId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO affiliate_clicks (id, participation_id, ip_hash, billable, clicked_at)
+                VALUES (?, ?, ?, true, now() - CAST(? AS interval))
+                """, clickId, participation, "a".repeat(64), age);
+        return clickId;
+    }
+
+    private String issuePostbackToken(long advertiserId) throws Exception {
+        var result = mockMvc.perform(post("/api/advertisers/me/postback-tokens")
+                        .header("Authorization", "Bearer " + accessTokenFor(advertiserId)))
+                .andExpect(status().isCreated()).andReturn();
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.token");
+    }
+
+    private MockHttpServletRequestBuilder conversionPost(String token, UUID clickId, String orderId, String type) {
+        return post("/api/v1/postbacks").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(conversionJson(clickId, orderId, type));
+    }
+
+    private String conversionJson(UUID clickId, String orderId, String type) {
+        return """
+                {"clickId":"%s","orderId":"%s","type":"%s"}
+                """.formatted(clickId, orderId, type);
     }
 
     @Test

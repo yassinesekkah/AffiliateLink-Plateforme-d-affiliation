@@ -7,4 +7,9 @@ public interface OfferApi {
     boolean isCampaignActive(Long campaignId);
 
     Optional<String> findActiveCampaignLandingUrl(Long campaignId);
+
+    Optional<PostbackCampaign> findCampaignForPostback(Long campaignId);
+
+    record PostbackCampaign(Long advertiserId, boolean acceptsSignup, boolean acceptsSale) {
+    }
 }

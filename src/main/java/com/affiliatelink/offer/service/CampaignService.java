@@ -30,6 +30,16 @@ import java.util.Optional;
 @Service
 public class CampaignService implements OfferApi {
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<PostbackCampaign> findCampaignForPostback(Long campaignId) {
+        return campaignRepository.findById(campaignId).map(campaign -> {
+            PayoutModel payout = campaign.getPayoutModel();
+            return new PostbackCampaign(campaign.getOffer().getAdvertiserId(),
+                    payout == PayoutModel.CPL, payout == PayoutModel.CPA_FIXED || payout == PayoutModel.CPA_PERCENT);
+        });
+    }
+
     private final OfferRepository offerRepository;
     private final CampaignRepository campaignRepository;
     private final ProfileApi profileApi;

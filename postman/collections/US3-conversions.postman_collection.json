@@ -1,0 +1,83 @@
+{
+  "info": {
+    "name": "AffiliateLink — US3 : déclaration de conversion",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Renseigner le token technique et le UUID d'un clic de moins de 30 jours sur une campagne CPA de la marque. Utiliser un orderId neuf au début de chaque exécution."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{postbackToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Créer la conversion",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+              "if (pm.response.code === 201) pm.collectionVariables.set('conversionId', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/postbacks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"clickId\": \"{{clickId}}\",\n  \"orderId\": \"{{orderId}}\",\n  \"type\": \"SALE\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Rejouer le même postback",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Même conversion', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('conversionId')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/postbacks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"clickId\": \"{{clickId}}\",\n  \"orderId\": \"{{orderId}}\",\n  \"type\": \"SALE\"\n}"
+        }
+      }
+    }
+  ]
+}

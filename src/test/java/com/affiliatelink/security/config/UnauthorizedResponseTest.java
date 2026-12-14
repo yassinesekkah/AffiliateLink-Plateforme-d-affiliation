@@ -6,6 +6,7 @@ import com.affiliatelink.security.authentication.JwtService;
 import com.affiliatelink.security.authentication.CustomUserDetailsService;
 import com.affiliatelink.security.authentication.LoginResponse;
 import com.affiliatelink.security.refresh.RefreshTokenService;
+import com.affiliatelink.security.postback.PostbackTokenService;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -45,6 +46,7 @@ class UnauthorizedResponseTest {
     @Autowired JwtService jwtService;
     @MockitoBean AuthService authService;
     @MockitoBean RefreshTokenService refreshTokens;
+    @MockitoBean PostbackTokenService postbackTokens;
     private static final SecretKey SIGNING_KEY = Jwts.SIG.HS256.key().build();
 
     @DynamicPropertySource
