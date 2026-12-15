@@ -1,5 +1,6 @@
 package com.affiliatelink.affiliate.entity;
 
+import com.affiliatelink.common.exception.BusinessConflictException;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
@@ -30,6 +31,9 @@ public class Commission {
     @Column(nullable = false, length = 20)
     private CommissionStatus status;
 
+    @Column(name = "refusal_reason", length = 255)
+    private String refusalReason;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -51,5 +55,27 @@ public class Commission {
 
     public static Commission forConversion(Long campaignId, UUID conversionId, BigDecimal amount) {
         return new Commission(campaignId, null, conversionId, amount);
+    }
+
+    public void validate() {
+        requirePending();
+        this.status = CommissionStatus.VALIDEE;
+    }
+
+    public void refuse(String reason) {
+        requirePending();
+
+        if (reason == null || reason.isBlank() || reason.strip().length() > 255) {
+            throw new IllegalArgumentException("Le motif doit contenir entre 1 et 255 caractères.");
+        }
+
+        this.refusalReason = reason.strip();
+        this.status = CommissionStatus.REFUSEE;
+    }
+
+    private void requirePending() {
+        if (status != CommissionStatus.EN_ATTENTE) {
+            throw new BusinessConflictException("Cette commission a déjà été traitée.");
+        }
     }
 }

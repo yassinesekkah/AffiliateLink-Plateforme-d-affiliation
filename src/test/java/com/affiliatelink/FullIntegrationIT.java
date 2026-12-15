@@ -279,6 +279,122 @@ class FullIntegrationIT {
                 BigDecimal.class, campaign)).isEqualByComparingTo("50.00");
     }
 
+    @Test
+    void commissionDecisionsPersistAndOnlyRefusalReturnsBudget() throws Exception {
+        long owner = activeAdvertiser("commission-decisions@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 1000);
+        UUID clickId = seedClickForCampaign(campaign, "0 minutes");
+        String postbackToken = issuePostbackToken(owner);
+        long approved = createPendingCommission(postbackToken, clickId, "US5-APPROVE");
+        long refused = createPendingCommission(postbackToken, clickId, "US5-REFUSE");
+        String loginToken = accessTokenFor(owner);
+
+        assertThat(availableCommissionBudget(campaign)).isEqualByComparingTo("900.00");
+        var approval = client.send(commissionDecision(loginToken, approved, """
+                {"status":"VALIDEE"}
+                """), HttpResponse.BodyHandlers.discarding());
+        assertThat(approval.statusCode()).isEqualTo(204);
+        assertThat(commissionStatus(approved)).isEqualTo("VALIDEE");
+        assertThat(availableCommissionBudget(campaign)).isEqualByComparingTo("900.00");
+
+        var refusal = client.send(commissionDecision(loginToken, refused, """
+                {"status":"REFUSEE","reason":"Commande annulée"}
+                """), HttpResponse.BodyHandlers.discarding());
+        assertThat(refusal.statusCode()).isEqualTo(204);
+        assertThat(commissionStatus(refused)).isEqualTo("REFUSEE");
+        assertThat(jdbc.queryForObject("SELECT refusal_reason FROM affiliate_commissions WHERE id = ?",
+                String.class, refused)).isEqualTo("Commande annulée");
+        assertThat(availableCommissionBudget(campaign)).isEqualByComparingTo("950.00");
+
+        var repeated = client.send(commissionDecision(loginToken, refused, """
+                {"status":"VALIDEE"}
+                """), HttpResponse.BodyHandlers.discarding());
+        assertThat(repeated.statusCode()).isEqualTo(409);
+        assertThat(commissionStatus(refused)).isEqualTo("REFUSEE");
+        assertThat(availableCommissionBudget(campaign)).isEqualByComparingTo("950.00");
+    }
+
+    @Test
+    void commissionDecisionRequiresOwnerLoginAndAReasonForRefusal() throws Exception {
+        long owner = activeAdvertiser("commission-owner@example.test");
+        long other = activeAdvertiser("commission-outsider@example.test");
+        long publisher = activePublisher("commission-publisher@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 1000);
+        String technicalToken = issuePostbackToken(owner);
+        long commission = createPendingCommission(technicalToken, seedClickForCampaign(campaign, "0 minutes"),
+                "US5-RESTRICTED");
+        String ownerToken = accessTokenFor(owner);
+        String approval = """
+                {"status":"VALIDEE"}
+                """;
+
+        assertThat(client.send(commissionDecision(accessTokenFor(other), commission, approval),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+        assertThat(client.send(commissionDecision(accessTokenFor(publisher), commission, approval),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+        assertThat(client.send(commissionDecision(technicalToken, commission, approval),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        assertThat(client.send(commissionDecision(ownerToken, commission, """
+                {"status":"REFUSEE","reason":"   "}
+                """), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(400);
+        assertThat(commissionStatus(commission)).isEqualTo("EN_ATTENTE");
+        assertThat(availableCommissionBudget(campaign)).isEqualByComparingTo("950.00");
+    }
+
+    @Test
+    void commissionCanOnlyBeDecidedOnceUnderConcurrency() throws Exception {
+        long owner = activeAdvertiser("commission-concurrency@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 1000);
+        long commission = createPendingCommission(issuePostbackToken(owner), seedClickForCampaign(campaign, "0 minutes"),
+                "US5-CONCURRENT");
+        String token = accessTokenFor(owner);
+        var first = client.sendAsync(commissionDecision(token, commission, """
+                {"status":"VALIDEE"}
+                """), HttpResponse.BodyHandlers.discarding());
+        var second = client.sendAsync(commissionDecision(token, commission, """
+                {"status":"REFUSEE","reason":"Commande annulée"}
+                """), HttpResponse.BodyHandlers.discarding());
+
+        int approvalStatus = first.get(20, TimeUnit.SECONDS).statusCode();
+        assertThat(List.of(approvalStatus, second.get(20, TimeUnit.SECONDS).statusCode()))
+                .containsExactlyInAnyOrder(204, 409);
+        assertThat(commissionStatus(commission)).isEqualTo(approvalStatus == 204 ? "VALIDEE" : "REFUSEE");
+        assertThat(availableCommissionBudget(campaign)).isEqualByComparingTo(approvalStatus == 204 ? "950.00" : "1000.00");
+    }
+
+    private HttpRequest commissionDecision(String token, long commissionId, String body) {
+        return HttpRequest.newBuilder(localUri("/api/commissions/" + commissionId + "/status"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(body))
+                .build();
+    }
+
+    private long createPendingCommission(String postbackToken, UUID clickId, String orderId) throws Exception {
+        var response = client.send(budgetPostback(postbackToken, clickId, orderId), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(201);
+        UUID conversionId = UUID.fromString(JsonPath.<String>read(response.body(), "$.id"));
+        return jdbc.queryForObject("""
+                SELECT id FROM affiliate_commissions WHERE conversion_id = ? AND status = 'EN_ATTENTE'
+                """, Long.class, conversionId);
+    }
+
+    private String commissionStatus(long commissionId) {
+        return jdbc.queryForObject("SELECT status FROM affiliate_commissions WHERE id = ?", String.class, commissionId);
+    }
+
+    private BigDecimal availableCommissionBudget(long campaignId) {
+        return jdbc.queryForObject("""
+                SELECT campaign.budget - coalesce((
+                    SELECT sum(amount) FROM affiliate_commissions
+                    WHERE campaign_id = campaign.id AND status IN ('EN_ATTENTE', 'VALIDEE')
+                ), 0)
+                FROM offer_campaigns campaign
+                WHERE campaign.id = ?
+                """, BigDecimal.class, campaignId);
+    }
+
     private HttpRequest budgetPostback(String token, UUID clickId, String orderId) {
         return HttpRequest.newBuilder(localUri("/api/v1/postbacks"))
                 .timeout(Duration.ofSeconds(15))

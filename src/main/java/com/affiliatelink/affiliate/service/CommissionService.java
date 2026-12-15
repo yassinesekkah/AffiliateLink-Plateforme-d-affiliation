@@ -1,6 +1,7 @@
 package com.affiliatelink.affiliate.service;
 
 import com.affiliatelink.affiliate.entity.Commission;
+import com.affiliatelink.affiliate.entity.CommissionStatus;
 import com.affiliatelink.affiliate.repository.CommissionRepository;
 import com.affiliatelink.common.BudgetEpuise;
 import com.affiliatelink.common.exception.BusinessConflictException;
@@ -8,12 +9,15 @@ import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.OfferApi;
 import com.affiliatelink.offer.OfferApi.CommissionTerms;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.UUID;
+
 
 @Service
 public class CommissionService {
@@ -85,7 +89,9 @@ public class CommissionService {
     }
 
     private BigDecimal remainingBudget(Long campaignId, BigDecimal budget) {
-        return budget.subtract(commissions.sumReservedByCampaignId(campaignId));
+        BigDecimal reserved = commissions.sumReservedByCampaignId(
+                campaignId, List.of(CommissionStatus.EN_ATTENTE, CommissionStatus.VALIDEE));
+        return budget.subtract(reserved);
     }
 
     private void publishIfExhausted(Long campaignId, CommissionTerms terms, BigDecimal remainingAfter) {
@@ -95,5 +101,33 @@ public class CommissionService {
         if (exhausted) {
             events.publishEvent(new BudgetEpuise(campaignId));
         }
+    }
+
+
+    @Transactional
+    public void validate(Long advertiserId, Long commissionId) {
+        loadOwnedCommissionForDecision(advertiserId, commissionId).validate();
+    }
+
+    @Transactional
+    public void refuse(Long advertiserId, Long commissionId, String reason) {
+        loadOwnedCommissionForDecision(advertiserId, commissionId).refuse(reason);
+    }
+
+    private Commission loadOwnedCommissionForDecision(Long advertiserId, Long commissionId) {
+        Long campaignId = commissions.findCampaignIdByCommissionId(commissionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Commission introuvable."));
+
+        lockCampaign(campaignId);
+
+        var campaign = offers.findCampaignForPostback(campaignId)
+                .orElseThrow(() -> new ResourceNotFoundException("Campagne introuvable."));
+
+        if (!advertiserId.equals(campaign.advertiserId())) {
+            throw new AccessDeniedException("Cette campagne appartient à un autre advertiser.");
+        }
+
+        return commissions.findById(commissionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Commission introuvable."));
     }
 }
