@@ -1,5 +1,6 @@
 package com.affiliatelink;
 
+import com.affiliatelink.common.BudgetEpuise;
 import com.jayway.jsonpath.JsonPath;
 import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
 import com.affiliatelink.security.authentication.JwtService;
@@ -16,6 +17,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -26,6 +29,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Duration;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -46,6 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"spring.docker.compose.enabled=false", "server.address=127.0.0.1"})
 @Testcontainers
+@RecordApplicationEvents
 class FullIntegrationIT {
     private static final String TEST_PASSWORD = "registration-test-password";
 
@@ -67,7 +72,7 @@ class FullIntegrationIT {
     void cleanDatabase() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webContext).apply(springSecurity()).build();
         // All HTTP requests commit normally; reset only the disposable test database.
-        jdbc.execute("TRUNCATE TABLE affiliate_conversions, affiliate_participations, offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
+        jdbc.execute("TRUNCATE TABLE affiliate_commissions, affiliate_conversions, affiliate_participations, offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
                 + "security_credentials, profile_publishers, profile_advertisers, profile_profiles RESTART IDENTITY CASCADE");
     }
 
@@ -203,10 +208,99 @@ class FullIntegrationIT {
                 .andExpect(status().isConflict());
     }
 
+    @Test
+    void cpcPublishesBudgetEpuiseOnceWhenRemainingBudgetCannotPayAnotherClick(ApplicationEvents events) throws Exception {
+        long owner = activeAdvertiser("cpc-budget@example.test");
+        long publisher = activePublisher("cpc-publisher@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPC", 400, 1000);
+        var participation = mockMvc.perform(joinRequest(campaign, publisher))
+                .andExpect(status().isCreated()).andReturn();
+        String link = JsonPath.read(participation.getResponse().getContentAsString(), "$.affiliateLink");
+        String path = URI.create(link).getPath();
+
+        mockMvc.perform(get(path).with(request -> { request.setRemoteAddr("192.0.2.1"); return request; }))
+                .andExpect(status().isFound());
+        mockMvc.perform(get(path).with(request -> { request.setRemoteAddr("192.0.2.1"); return request; }))
+                .andExpect(status().isFound());
+        assertThat(events.stream(BudgetEpuise.class)).isEmpty();
+        mockMvc.perform(get(path).with(request -> { request.setRemoteAddr("192.0.2.2"); return request; }))
+                .andExpect(status().isFound());
+        mockMvc.perform(get(path).with(request -> { request.setRemoteAddr("192.0.2.3"); return request; }))
+                .andExpect(status().isFound());
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_clicks", Long.class)).isEqualTo(4L);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM affiliate_commissions
+                WHERE campaign_id = ? AND click_id IS NOT NULL AND status = 'EN_ATTENTE'
+                """, Long.class, campaign)).isEqualTo(2L);
+        assertThat(jdbc.queryForObject("SELECT sum(amount) FROM affiliate_commissions WHERE campaign_id = ?",
+                BigDecimal.class, campaign)).isEqualByComparingTo("800.00");
+        assertThat(events.stream(BudgetEpuise.class).map(BudgetEpuise::campaignId)).containsExactly(campaign);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 10})
+    void percentCommissionUsesStoredSaleAmountAndDoesNotChargeReplays(int payout) throws Exception {
+        long owner = activeAdvertiser("cpa-percent@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_PERCENT", payout, 100);
+        UUID clickId = seedClickForCampaign(campaign, "0 minutes");
+        String token = issuePostbackToken(owner);
+        String body = """
+                {"clickId":"%s","orderId":"PERCENT-1","type":"SALE","saleAmount":500.00}
+                """.formatted(clickId);
+        var request = post("/api/v1/postbacks").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON);
+        mockMvc.perform(request.content(body)).andExpect(status().isCreated());
+        mockMvc.perform(request.content(body.replace("500.00", "500"))).andExpect(status().isOk());
+        mockMvc.perform(request.content(body.replace("500.00", "600"))).andExpect(status().isConflict());
+        mockMvc.perform(conversionPost(token, clickId, "PERCENT-2", "SALE"))
+                .andExpect(status().isConflict());
+
+        assertThat(jdbc.queryForObject("SELECT sale_amount FROM affiliate_conversions WHERE order_id = 'PERCENT-1'",
+                BigDecimal.class)).isEqualByComparingTo("500.00");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT amount FROM affiliate_commissions WHERE campaign_id = ?",
+                BigDecimal.class, campaign)).isEqualByComparingTo(BigDecimal.valueOf(5L * payout));
+    }
+
+    @Test
+    void twoDifferentPostbacksCannotSpendTheSameRemainingBudget() throws Exception {
+        long owner = activeAdvertiser("cpa-budget@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 50);
+        UUID clickId = seedClickForCampaign(campaign, "0 minutes");
+        String token = issuePostbackToken(owner);
+        var first = client.sendAsync(budgetPostback(token, clickId, "BUDGET-1"), HttpResponse.BodyHandlers.discarding());
+        var second = client.sendAsync(budgetPostback(token, clickId, "BUDGET-2"), HttpResponse.BodyHandlers.discarding());
+
+        assertThat(List.of(first.get(20, TimeUnit.SECONDS).statusCode(), second.get(20, TimeUnit.SECONDS).statusCode()))
+                .containsExactlyInAnyOrder(201, 409);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT amount FROM affiliate_commissions WHERE campaign_id = ?",
+                BigDecimal.class, campaign)).isEqualByComparingTo("50.00");
+    }
+
+    private HttpRequest budgetPostback(String token, UUID clickId, String orderId) {
+        return HttpRequest.newBuilder(localUri("/api/v1/postbacks"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(conversionJson(clickId, orderId, "SALE")))
+                .build();
+    }
+
+    private long seedCommissionCampaign(long owner, String payoutModel, int payout, int budget) throws Exception {
+        long campaign = createCampaign(createOffer(owner, "Postback offer", "GAMING"), owner, "Commission campaign");
+        jdbc.update("UPDATE offer_campaigns SET payout_model = ?, payout_value = ?, budget = ?, status = 'ACTIVE' WHERE id = ?",
+                payoutModel, payout, budget, campaign);
+        return campaign;
+    }
+
     private UUID seedConversionClick(long owner, String age) throws Exception {
+        return seedClickForCampaign(seedCommissionCampaign(owner, "CPA_FIXED", 2, 1000), age);
+    }
+
+    private UUID seedClickForCampaign(long campaign, String age) throws Exception {
         long publisher = activePublisher(UUID.randomUUID() + "@example.test");
-        long campaign = createCampaign(createOffer(owner, "Postback offer", "GAMING"), owner, "Postback campaign");
-        jdbc.update("UPDATE offer_campaigns SET payout_model = 'CPA_FIXED', status = 'ACTIVE' WHERE id = ?", campaign);
         long participation = id(mockMvc.perform(joinRequest(campaign, publisher)).andExpect(status().isCreated()));
         UUID clickId = UUID.randomUUID();
         jdbc.update("""
@@ -659,7 +753,7 @@ class FullIntegrationIT {
         // Given / When
         long id = createAdvertiser("register@example.com");
         // Then
-        mockMvc.perform(get("/api/advertisers/{id}", id).with(user("integration-user")))
+        mockMvc.perform(get("/api/advertisers/{id}", id).with(user("integration-admin").roles("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id))
                 .andExpect(jsonPath("$.email").value("register@example.com"))
@@ -840,7 +934,7 @@ class FullIntegrationIT {
         });
         assertThat(campaignStatus(draft)).isEqualTo("DRAFT");
         assertThat(campaignStatus(otherActive)).isEqualTo("ACTIVE");
-        mockMvc.perform(get("/api/advertisers/{id}", target).with(user("integration-user")))
+        mockMvc.perform(get("/api/advertisers/{id}", target).with(user("integration-admin").roles("ADMIN")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUSPENDED"));
     }
 

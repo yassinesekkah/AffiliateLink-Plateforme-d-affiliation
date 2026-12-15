@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -27,13 +28,15 @@ public class ConversionService {
     private final AffiliateClickRepository clicks;
     private final ParticipationRepository participations;
     private final OfferApi offers;
+    private final CommissionService commissions;
 
     public ConversionService(ConversionRepository conversions, AffiliateClickRepository clicks,
-                             ParticipationRepository participations, OfferApi offers) {
+                             ParticipationRepository participations, OfferApi offers, CommissionService commissions) {
         this.conversions = conversions;
         this.clicks = clicks;
         this.participations = participations;
         this.offers = offers;
+        this.commissions = commissions;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -65,15 +68,38 @@ public class ConversionService {
             throw new BusinessConflictException("Type de conversion incompatible avec la campagne.");
         }
 
-        int inserted = conversions.insertIfAbsent(UUID.randomUUID(), advertiserId, request.clickId(),
-                request.orderId(), request.type().name(), now);
-        var stored = conversions.findByAdvertiserIdAndOrderId(advertiserId, request.orderId()).orElseThrow();
-        return inserted == 1 ? new Result(toResponse(stored), true) : replay(stored, request);
+        int inserted = conversions.insertIfAbsent(
+                UUID.randomUUID(),
+                advertiserId,
+                request.clickId(),
+                request.orderId(),
+                request.type().name(),
+                request.saleAmount(),
+                now
+        );
+
+        var stored = conversions.findByAdvertiserIdAndOrderId(
+                advertiserId, request.orderId()).orElseThrow();
+
+        if (inserted == 0) {
+            return replay(stored, request);
+        }
+
+        commissions.recordConversion(
+                participation.getCampaignId(),
+                stored.getId(),
+                stored.getSaleAmount()
+        );
+
+        return new Result(toResponse(stored), true);
     }
 
     private Result replay(Conversion stored, PostbackRequest request) {
-        if (!stored.getClickId().equals(request.clickId()) || stored.getType() != request.type()) {
-            throw new BusinessConflictException("Cet orderId est déjà associé à une autre déclaration.");
+        if (!stored.getClickId().equals(request.clickId())
+                || stored.getType() != request.type()
+                || !sameAmount(stored.getSaleAmount(), request.saleAmount())) {
+            throw new BusinessConflictException(
+                    "Cet orderId est déjà associé à une autre déclaration.");
         }
         return new Result(toResponse(stored), false);
     }
@@ -81,6 +107,13 @@ public class ConversionService {
     private ConversionResponse toResponse(Conversion stored) {
         return new ConversionResponse(stored.getId(), stored.getClickId(), stored.getOrderId(),
                 stored.getType(), stored.getCreatedAt());
+    }
+
+    private boolean sameAmount(BigDecimal stored, BigDecimal requested) {
+        if (stored == null) {
+            return requested == null;
+        }
+        return requested != null && stored.compareTo(requested) == 0;
     }
 
     public record Result(ConversionResponse conversion, boolean created) {

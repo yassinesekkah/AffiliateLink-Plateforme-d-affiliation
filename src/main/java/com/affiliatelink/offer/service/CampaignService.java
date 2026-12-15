@@ -20,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -242,6 +243,18 @@ public class CampaignService implements OfferApi {
 
         log.info("Campaign status changed: campaignId={}, from={}, to={}",
                 id, currentStatus, newStatus);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<CommissionTerms> lockCampaignForCommission(Long campaignId) {
+        return campaignRepository.findByIdForUpdate(campaignId)
+                .map(campaign -> new CommissionTerms(
+                        campaign.getBudget(),
+                        campaign.getPayoutValue(),
+                        campaign.getPayoutModel() == PayoutModel.CPC,
+                        campaign.getPayoutModel() == PayoutModel.CPA_PERCENT
+                ));
     }
 }
 
