@@ -62,7 +62,7 @@ public class SecurityConfig {
                         .requestMatchers(postbackRequest).hasAuthority(PostbackTokenService.WRITE_AUTHORITY)
                         .requestMatchers(HttpMethod.POST, "/api/campaigns/{id}/participations").hasRole("PUBLISHER")
                         .requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasRole("ADVERTISER")
-                        .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status").hasRole("ADVERTISER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status", "/api/commissions/{id}/status").hasRole("ADVERTISER")
                         .requestMatchers(HttpMethod.GET, "/api/advertisers/{id}").access(adminOrProfileOwner())
                         .requestMatchers(HttpMethod.GET, "/api/publishers/{id}").access(adminOrProfileOwner())
                         .requestMatchers(HttpMethod.GET, "/api/publishers", "/api/advertisers").hasRole("ADMIN")
