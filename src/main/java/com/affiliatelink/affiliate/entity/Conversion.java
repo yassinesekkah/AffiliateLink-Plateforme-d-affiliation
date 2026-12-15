@@ -2,6 +2,7 @@ package com.affiliatelink.affiliate.entity;
 
 import jakarta.persistence.*;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -25,6 +26,9 @@ public class Conversion {
     @Column(nullable = false, length = 16)
     private ConversionType type;
 
+    @Column(name = "sale_amount", precision = 12, scale = 2)
+    private BigDecimal saleAmount;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -45,6 +49,10 @@ public class Conversion {
 
     public ConversionType getType() {
         return type;
+    }
+
+    public BigDecimal getSaleAmount() {
+        return saleAmount;
     }
 
     public Instant getCreatedAt() {
