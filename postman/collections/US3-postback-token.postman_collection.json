@@ -1,0 +1,101 @@
+{
+  "info": {
+    "name": "AffiliateLink — US3 : émission d’un token postback",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Configurer advertiserLoginToken et publisherLoginToken dans un environnement local avec les access tokens de comptes actifs. La première requête crée un token technique à chaque appel."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    }
+  ],
+  "item": [
+    {
+      "name": "Créer un token postback",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{advertiserLoginToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "url": "{{baseUrl}}/api/advertisers/me/postback-tokens"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "pm.test(\"Token et métadonnées présents\", () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.token).to.be.a(\"string\").and.not.be.empty;",
+              "    pm.expect(body.jti).to.be.a(\"string\").and.not.be.empty;",
+              "    pm.expect(Date.parse(body.expiresAt)).to.be.greaterThan(Date.now());",
+              "    pm.expect(pm.response.headers.get(\"Cache-Control\")).to.include(\"no-store\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refuser un publisher",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{publisherLoginToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "url": "{{baseUrl}}/api/advertisers/me/postback-tokens"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));",
+              "pm.test(\"ProblemDetail\", () => pm.expect(pm.response.json().status).to.eql(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refuser une requête sans token",
+      "request": {
+        "method": "POST",
+        "auth": {
+          "type": "noauth"
+        },
+        "url": "{{baseUrl}}/api/advertisers/me/postback-tokens"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+              "pm.test(\"ProblemDetail\", () => pm.expect(pm.response.json().status).to.eql(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -23,15 +23,17 @@ public class ClickService {
     private final AffiliateClickRepository clicks;
     private final OfferApi offers;
     private final ClickIpHasher ipHasher;
+    private final CommissionService commissions;
 
     public ClickService(ParticipationRepository participations,
                         AffiliateClickRepository clicks,
                         OfferApi offers,
-                        ClickIpHasher ipHasher) {
+                        ClickIpHasher ipHasher, CommissionService commissions) {
         this.participations = participations;
         this.clicks = clicks;
         this.offers = offers;
         this.ipHasher = ipHasher;
+        this.commissions = commissions;
     }
 
     @Transactional
@@ -55,6 +57,11 @@ public class ClickService {
         URI redirect = buildRedirect(landingUrl, clickId);
 
         clicks.save(new AffiliateClick(clickId, participation.getId(), ipHash, billable, now));
+
+        if (billable) {
+            clicks.flush();
+            commissions.recordBillableClick(participation.getCampaignId(), clickId);
+        }
 
         return redirect;
     }

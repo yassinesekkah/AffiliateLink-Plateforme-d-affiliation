@@ -3,6 +3,7 @@ package com.affiliatelink.security.config;
 import com.affiliatelink.security.authentication.CustomUserDetailsService;
 import com.affiliatelink.security.authentication.JwtAuthenticationFilter;
 import com.affiliatelink.security.authentication.JwtService;
+import com.affiliatelink.security.postback.PostbackTokenService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
@@ -27,6 +28,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -38,9 +40,12 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwtService,
                                             CustomUserDetailsService users,
+                                            PostbackTokenService postbackTokens,
                                             AuthenticationEntryPoint apiEntryPoint,
                                             AccessDeniedHandler apiAccessDeniedHandler) throws Exception {
-        var jwtAuthenticationFilter = new JwtAuthenticationFilter(jwtService, users, apiEntryPoint);
+        var postbackRequest = PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/postbacks");
+        var jwtAuthenticationFilter = new JwtAuthenticationFilter(
+                jwtService, users, apiEntryPoint, postbackTokens, postbackRequest);
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -53,14 +58,19 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/r/{code}").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/admin/profiles/{id}/status").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/offres", "/api/offres/{offerId}/campaigns").hasRole("ADVERTISER")
+                        .requestMatchers(HttpMethod.POST, "/api/advertisers/me/postback-tokens").hasRole("ADVERTISER")
+                        .requestMatchers(postbackRequest).hasAuthority(PostbackTokenService.WRITE_AUTHORITY)
                         .requestMatchers(HttpMethod.POST, "/api/campaigns/{id}/participations").hasRole("PUBLISHER")
                         .requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasRole("ADVERTISER")
-                        .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status").hasRole("ADVERTISER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status", "/api/commissions/{id}/status").hasRole("ADVERTISER")
+                        .requestMatchers(HttpMethod.GET, "/api/publishers/me/dashboard").hasRole("PUBLISHER")
+                        .requestMatchers(HttpMethod.GET, "/api/advertisers/me/dashboard").hasRole("ADVERTISER")
                         .requestMatchers(HttpMethod.GET, "/api/advertisers/{id}").access(adminOrProfileOwner())
                         .requestMatchers(HttpMethod.GET, "/api/publishers/{id}").access(adminOrProfileOwner())
                         .requestMatchers(HttpMethod.GET, "/api/publishers", "/api/advertisers").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.HEAD, "/api/publishers, /api/advertisers/").hasRole("ADMIN")
                         .anyRequest().authenticated())
+
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(apiEntryPoint)
                         .accessDeniedHandler(apiAccessDeniedHandler))

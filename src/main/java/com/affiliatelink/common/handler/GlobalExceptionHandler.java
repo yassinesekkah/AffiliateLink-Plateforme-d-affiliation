@@ -1,12 +1,8 @@
 package com.affiliatelink.common.handler;
 
-import com.affiliatelink.common.exception.BusinessConflictException;
-import com.affiliatelink.common.exception.EmailAlreadyExistsException;
-import com.affiliatelink.common.exception.InvalidStatusTransitionException;
-import com.affiliatelink.common.exception.ResourceNotFoundException;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
-import org.springframework.http.ResponseEntity;
+import com.affiliatelink.common.exception.*;
+import org.springframework.http.*;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -15,6 +11,12 @@ import java.util.HashMap;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ProblemDetail handleUnreadableRequestBody() {
+        return ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST, "Le corps JSON est invalide ou contient une valeur non autorisée.");
+    }
 
     @ExceptionHandler(EmailAlreadyExistsException.class)
     public ResponseEntity<ProblemDetail> handleEmailConfli(EmailAlreadyExistsException e){
@@ -70,5 +72,18 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)
                 .body(ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage()));
+    }
+
+    @ExceptionHandler(PostbackRateLimitExceededException.class)
+    public ResponseEntity<ProblemDetail> handlePostbackRateLimit(
+            PostbackRateLimitExceededException exception
+    ) {
+        var status = HttpStatus.TOO_MANY_REQUESTS;
+        var problem = ProblemDetail.forStatusAndDetail(status, exception.getMessage());
+
+        return ResponseEntity.status(status)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.getRetryAfterSeconds()))
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(problem);
     }
 }
