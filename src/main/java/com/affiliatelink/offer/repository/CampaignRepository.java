@@ -17,11 +17,13 @@ public interface CampaignRepository  extends JpaRepository<Campaign, Long> {
 
     List<Campaign> findByStatus(CampaignStatus status);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<Campaign> findByOfferIdAndStatus(
             Long offerId,
             CampaignStatus status
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<Campaign> findByOfferAdvertiserIdAndStatus(
             Long advertiserId,
             CampaignStatus status

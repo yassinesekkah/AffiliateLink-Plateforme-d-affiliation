@@ -1,6 +1,7 @@
 package com.affiliatelink;
 
 import com.affiliatelink.common.BudgetEpuise;
+import com.affiliatelink.offer.CampaignStopped;
 import com.jayway.jsonpath.JsonPath;
 import com.affiliatelink.security.authentication.CustomUserDetailsService.ProfileUser;
 import com.affiliatelink.security.authentication.JwtService;
@@ -14,6 +15,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -23,12 +25,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -65,6 +69,8 @@ class FullIntegrationIT {
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired RefreshTokenService refreshTokens;
     @Autowired JwtService jwtTokens;
+    @Autowired ApplicationEventPublisher eventPublisher;
+    @Autowired TransactionTemplate transactions;
     @Value("${local.server.port}") int port;
     private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     MockMvc mockMvc;
@@ -248,7 +254,7 @@ class FullIntegrationIT {
     }
 
     @Test
-    void cpcPublishesBudgetEpuiseOnceWhenRemainingBudgetCannotPayAnotherClick(ApplicationEvents events) throws Exception {
+    void cpcBudgetExhaustionPausesCampaignAndStopsRedirects(ApplicationEvents events) throws Exception {
         long owner = activeAdvertiser("cpc-budget@example.test");
         long publisher = activePublisher("cpc-publisher@example.test");
         long campaign = seedCommissionCampaign(owner, "CPC", 400, 1000);
@@ -264,10 +270,14 @@ class FullIntegrationIT {
         assertThat(events.stream(BudgetEpuise.class)).isEmpty();
         mockMvc.perform(get(path).with(request -> { request.setRemoteAddr("192.0.2.2"); return request; }))
                 .andExpect(status().isFound());
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            assertThat(campaignStatus(campaign)).isEqualTo("PAUSED");
+            assertThat(activeParticipations(campaign)).isZero();
+        });
         mockMvc.perform(get(path).with(request -> { request.setRemoteAddr("192.0.2.3"); return request; }))
-                .andExpect(status().isFound());
+                .andExpect(status().isNotFound());
 
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_clicks", Long.class)).isEqualTo(4L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_clicks", Long.class)).isEqualTo(3L);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM affiliate_commissions
                 WHERE campaign_id = ? AND click_id IS NOT NULL AND status = 'EN_ATTENTE'
@@ -279,6 +289,52 @@ class FullIntegrationIT {
                         .header("Authorization", "Bearer " + accessTokenFor(publisher)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].pendingCommissions").value(800));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PAUSED", "ENDED"})
+    void stoppingCampaignBlocksNewConversionsAndKeepsExistingCommissionDecisions(String stoppedStatus) throws Exception {
+        long owner = activeAdvertiser("campaign-stop@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 1000);
+        UUID clickId = seedClickForCampaign(campaign, "0 minutes");
+        String technicalToken = issuePostbackToken(owner);
+        long commissionId = createPendingCommission(technicalToken, clickId, "BEFORE-STOP");
+        String linkCode = jdbc.queryForObject("SELECT link_code FROM affiliate_participations WHERE campaign_id = ?",
+                String.class, campaign);
+
+        changeCampaignStatus(campaign, stoppedStatus, owner);
+        mockMvc.perform(get("/r/{code}", linkCode)).andExpect(status().isNotFound());
+        await().atMost(Duration.ofSeconds(10)).until(() -> activeParticipations(campaign) == 0);
+
+        mockMvc.perform(conversionPost(technicalToken, clickId, "AFTER-STOP", "SALE"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(conversionPost(technicalToken, clickId, "BEFORE-STOP", "SALE"))
+                .andExpect(status().isOk());
+        assertThat(client.send(commissionDecision(accessTokenFor(owner), commissionId, """
+                {"status":"VALIDEE"}
+                """), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+        assertThat(commissionStatus(commissionId)).isEqualTo("VALIDEE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_commissions", Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void delayedStopEventPreservesParticipationsCreatedAfterCampaignResumed() throws Exception {
+        long owner = activeAdvertiser("campaign-resumed@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 1000);
+        long originalPublisher = activePublisher("before-stop@example.test");
+        long laterPublisher = activePublisher("after-resume@example.test");
+        long original = id(mockMvc.perform(joinRequest(campaign, originalPublisher)).andExpect(status().isCreated()));
+        long later = id(mockMvc.perform(joinRequest(campaign, laterPublisher)).andExpect(status().isCreated()));
+        jdbc.update("UPDATE affiliate_participations SET created_at = now() - interval '2 minutes' WHERE id = ?", original);
+        Instant stoppedAt = Instant.now().minusSeconds(30);
+
+        transactions.executeWithoutResult(status -> eventPublisher.publishEvent(new CampaignStopped(campaign, stoppedAt)));
+
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            assertThat(jdbc.queryForList("SELECT id FROM affiliate_participations WHERE campaign_id = ? AND active",
+                    Long.class, campaign)).containsExactly(later);
+        });
     }
 
     @ParameterizedTest
@@ -320,6 +376,10 @@ class FullIntegrationIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT amount FROM affiliate_commissions WHERE campaign_id = ?",
                 BigDecimal.class, campaign)).isEqualByComparingTo("50.00");
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            assertThat(campaignStatus(campaign)).isEqualTo("PAUSED");
+            assertThat(activeParticipations(campaign)).isZero();
+        });
     }
 
     @Test
@@ -1129,9 +1189,12 @@ class FullIntegrationIT {
         changeCampaignStatus(first, "ACTIVE", advertiserId);
         assertThat(campaignStatus(first)).isEqualTo("ACTIVE");
         assertThat(campaignStatus(second)).isEqualTo("DRAFT");
+        long publisher = activePublisher("auto-pause-publisher@example.test");
+        mockMvc.perform(joinRequest(first, publisher)).andExpect(status().isCreated());
         changeCampaignStatus(second, "ACTIVE", advertiserId);
         assertThat(campaignStatus(first)).isEqualTo("PAUSED");
         assertThat(campaignStatus(second)).isEqualTo("ACTIVE");
+        await().atMost(Duration.ofSeconds(10)).until(() -> activeParticipations(first) == 0);
         mockMvc.perform(get("/api/campaigns").with(user("integration-user")).param("status", "ACTIVE"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
@@ -1175,6 +1238,11 @@ class FullIntegrationIT {
         changeCampaignStatus(first, "ACTIVE", target);
         changeCampaignStatus(second, "ACTIVE", target);
         changeCampaignStatus(otherActive, "ACTIVE", other);
+        long publisher = activePublisher("suspension-publisher@example.test");
+        var joined = mockMvc.perform(joinRequest(first, publisher)).andExpect(status().isCreated()).andReturn();
+        String link = JsonPath.read(joined.getResponse().getContentAsString(), "$.affiliateLink");
+        mockMvc.perform(joinRequest(second, publisher)).andExpect(status().isCreated());
+        mockMvc.perform(joinRequest(otherActive, publisher)).andExpect(status().isCreated());
 
         // When: suspension publishes the real event after the HTTP transaction commits.
         changeProfileStatus(target, "SUSPENDED");
@@ -1183,11 +1251,20 @@ class FullIntegrationIT {
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
             assertThat(campaignStatus(first)).isEqualTo("PAUSED");
             assertThat(campaignStatus(second)).isEqualTo("PAUSED");
+            assertThat(activeParticipations(first)).isZero();
+            assertThat(activeParticipations(second)).isZero();
         });
         assertThat(campaignStatus(draft)).isEqualTo("DRAFT");
         assertThat(campaignStatus(otherActive)).isEqualTo("ACTIVE");
+        assertThat(activeParticipations(otherActive)).isEqualTo(1);
+        mockMvc.perform(get(URI.create(link).getPath())).andExpect(status().isNotFound());
         mockMvc.perform(get("/api/advertisers/{id}", target).with(user("integration-admin").roles("ADMIN")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUSPENDED"));
+    }
+
+    private long activeParticipations(long campaignId) {
+        return jdbc.queryForObject("SELECT count(*) FROM affiliate_participations WHERE campaign_id = ? AND active",
+                Long.class, campaignId);
     }
 
     private long createAdvertiser(String email) throws Exception {

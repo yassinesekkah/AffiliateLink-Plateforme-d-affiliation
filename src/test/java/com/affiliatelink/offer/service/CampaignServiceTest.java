@@ -21,6 +21,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -37,6 +38,7 @@ class CampaignServiceTest {
     @Mock CampaignRepository campaignRepository;
     @Mock ProfileApi profileApi;
     @Mock CampaignMapper campaignMapper;
+    @Mock ApplicationEventPublisher events;
 
     CampaignService service;
     Offer offer;
@@ -44,7 +46,7 @@ class CampaignServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CampaignService(offerRepository, campaignRepository, profileApi, campaignMapper);
+        service = new CampaignService(offerRepository, campaignRepository, profileApi, campaignMapper, events);
         offer = new Offer(10L, "Offer", "Description", "https://example.com", Niche.GAMING);
         ReflectionTestUtils.setField(offer, "id", 1L);
     }
@@ -130,7 +132,7 @@ class CampaignServiceTest {
     void updateStatusShouldAllowValidTransition(CampaignStatus initial, CampaignStatus next) {
         // Given
         Campaign campaign = campaign(2L, initial, LocalDate.now().plusYears(1));
-        when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(campaign));
         if (next == CampaignStatus.ACTIVE) {
             when(profileApi.verifyAdvertiser(10L)).thenReturn(AdvertiserVerification.ACTIVE);
             when(campaignRepository.findByOfferIdAndStatus(1L, CampaignStatus.ACTIVE)).thenReturn(List.of());
@@ -151,7 +153,7 @@ class CampaignServiceTest {
     void updateStatusShouldRejectInvalidTransition(CampaignStatus initial, CampaignStatus next) {
         // Given
         Campaign campaign = campaign(2L, initial, LocalDate.now().plusYears(1));
-        when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(campaign));
         // When / Then
         assertThatThrownBy(() -> service.updateStatus(2L, next, 10L)).isInstanceOf(BusinessConflictException.class);
         assertThat(campaign.getStatus()).isEqualTo(initial);
@@ -164,7 +166,7 @@ class CampaignServiceTest {
     void activationShouldRejectExpiredCampaignWithoutPausingOtherCampaigns(CampaignStatus initial) {
         // Given
         Campaign campaign = campaign(2L, initial, LocalDate.now().minusDays(1));
-        when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(campaign));
         // When / Then
         assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE, 10L))
                 .isInstanceOf(BusinessConflictException.class)
@@ -178,7 +180,7 @@ class CampaignServiceTest {
         // Given
         Campaign campaign = campaign(2L, CampaignStatus.DRAFT, LocalDate.now());
         Campaign previous = campaign(3L, CampaignStatus.ACTIVE, LocalDate.now().plusDays(10));
-        when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(campaign));
         when(profileApi.verifyAdvertiser(10L)).thenReturn(AdvertiserVerification.ACTIVE);
         when(campaignRepository.findByOfferIdAndStatus(1L, CampaignStatus.ACTIVE)).thenReturn(List.of(previous));
         // When
@@ -194,7 +196,7 @@ class CampaignServiceTest {
     void activationShouldRejectUnavailableAdvertiser(AdvertiserVerification verification) {
         // Given
         Campaign campaign = campaign(2L, CampaignStatus.PAUSED, LocalDate.now().plusYears(1));
-        when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(campaign));
         when(profileApi.verifyAdvertiser(10L)).thenReturn(verification);
         // When / Then
         assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE, 10L)).isInstanceOf(BusinessConflictException.class);
@@ -205,7 +207,7 @@ class CampaignServiceTest {
     @Test
     void updateStatusShouldRejectMissingCampaign() {
         // Given
-        when(campaignRepository.findById(2L)).thenReturn(Optional.empty());
+        when(campaignRepository.findByIdForUpdate(2L)).thenReturn(Optional.empty());
         // When / Then
         assertThatThrownBy(() -> service.updateStatus(2L, CampaignStatus.ACTIVE, 10L)).isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(profileApi);
