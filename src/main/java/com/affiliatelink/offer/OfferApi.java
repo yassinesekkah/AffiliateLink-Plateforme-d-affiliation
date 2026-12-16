@@ -1,5 +1,8 @@
 package com.affiliatelink.offer;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
 import java.math.BigDecimal;
 import java.util.Optional;
 
@@ -22,4 +25,9 @@ public interface OfferApi {
             boolean payPerClick,
             boolean percentage
     ) {}
+
+    Page<DashboardCampaign> findDashboardCampaigns(Long advertiserId, Pageable pageable);
+
+    record DashboardCampaign(Long id, String name, BigDecimal budget) {
+    }
 }

@@ -63,11 +63,14 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/campaigns/{id}/participations").hasRole("PUBLISHER")
                         .requestMatchers(HttpMethod.PUT, "/api/offres/{id}").hasRole("ADVERTISER")
                         .requestMatchers(HttpMethod.PATCH, "/api/campaigns/{id}/status", "/api/commissions/{id}/status").hasRole("ADVERTISER")
+                        .requestMatchers(HttpMethod.GET, "/api/publishers/me/dashboard").hasRole("PUBLISHER")
+                        .requestMatchers(HttpMethod.GET, "/api/advertisers/me/dashboard").hasRole("ADVERTISER")
                         .requestMatchers(HttpMethod.GET, "/api/advertisers/{id}").access(adminOrProfileOwner())
                         .requestMatchers(HttpMethod.GET, "/api/publishers/{id}").access(adminOrProfileOwner())
                         .requestMatchers(HttpMethod.GET, "/api/publishers", "/api/advertisers").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.HEAD, "/api/publishers, /api/advertisers/").hasRole("ADMIN")
                         .anyRequest().authenticated())
+
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(apiEntryPoint)
                         .accessDeniedHandler(apiAccessDeniedHandler))

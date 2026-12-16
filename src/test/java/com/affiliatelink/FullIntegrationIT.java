@@ -236,6 +236,10 @@ class FullIntegrationIT {
         assertThat(jdbc.queryForObject("SELECT sum(amount) FROM affiliate_commissions WHERE campaign_id = ?",
                 BigDecimal.class, campaign)).isEqualByComparingTo("800.00");
         assertThat(events.stream(BudgetEpuise.class).map(BudgetEpuise::campaignId)).containsExactly(campaign);
+        mockMvc.perform(get("/api/publishers/me/dashboard")
+                        .header("Authorization", "Bearer " + accessTokenFor(publisher)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].pendingCommissions").value(800));
     }
 
     @ParameterizedTest
@@ -516,6 +520,99 @@ class FullIntegrationIT {
         assertThat(List.of(first.get(20, TimeUnit.SECONDS).statusCode(), second.get(20, TimeUnit.SECONDS).statusCode()))
                 .containsExactlyInAnyOrder(201, 409);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_participations", Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void dashboardsShowScopedPaginatedMetricsAndExcludeRefusalsFromCommittedBudget() throws Exception {
+        long advertiser = activeAdvertiser("dashboard-advertiser@example.test");
+        long otherAdvertiser = activeAdvertiser("dashboard-other-advertiser@example.test");
+        long publisher = activePublisher("dashboard-publisher@example.test");
+        long otherPublisher = activePublisher("dashboard-other@example.test");
+        long campaign = seedCommissionCampaign(advertiser, "CPA_FIXED", 50, 1000);
+        long emptyCampaign = createCampaign(createOffer(advertiser, "Empty offer", "GAMING"), advertiser, "Empty campaign");
+        long otherCampaign = seedCommissionCampaign(otherAdvertiser, "CPA_FIXED", 50, 500);
+        long participation = id(mockMvc.perform(joinRequest(campaign, publisher)).andExpect(status().isCreated()));
+        long otherParticipation = id(mockMvc.perform(joinRequest(campaign, otherPublisher)).andExpect(status().isCreated()));
+        UUID clickId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO affiliate_clicks (id, participation_id, ip_hash, billable, clicked_at)
+                VALUES (?, ?, ?, true, now()), (?, ?, ?, false, now()), (?, ?, ?, true, now())
+                """, clickId, participation, "a".repeat(64), UUID.randomUUID(), participation, "a".repeat(64),
+                UUID.randomUUID(), otherParticipation, "b".repeat(64));
+        String technicalToken = issuePostbackToken(advertiser);
+        long approved = createPendingCommission(technicalToken, clickId, "dashboard-approved");
+        long refused = createPendingCommission(technicalToken, clickId, "dashboard-refused");
+        String advertiserToken = accessTokenFor(advertiser);
+        String publisherToken = accessTokenFor(publisher);
+        String publisherPath = "/api/publishers/me/dashboard";
+        String advertiserPath = "/api/advertisers/me/dashboard";
+
+        mockMvc.perform(get(advertiserPath).param("size", "1").param("page", "1")
+                        .header("Authorization", "Bearer " + advertiserToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].campaignId").value(campaign))
+                .andExpect(jsonPath("$.content[0].pendingCommissions").value(100))
+                .andExpect(jsonPath("$.content[0].committedBudget").value(100));
+
+        assertThat(client.send(commissionDecision(advertiserToken, approved, """
+                {"status":"VALIDEE"}
+                """), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+        assertThat(client.send(commissionDecision(advertiserToken, refused, """
+                {"status":"REFUSEE","reason":"Order cancelled"}
+                """), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+
+        mockMvc.perform(get(publisherPath).header("Authorization", "Bearer " + publisherToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].participationId").value(participation))
+                .andExpect(jsonPath("$.content[0].billableClicks").value(1))
+                .andExpect(jsonPath("$.content[0].nonBillableClicks").value(1))
+                .andExpect(jsonPath("$.content[0].conversionCount").value(2))
+                .andExpect(jsonPath("$.content[0].pendingCommissions").value(0))
+                .andExpect(jsonPath("$.content[0].approvedCommissions").value(50))
+                .andExpect(jsonPath("$.content[0].refusedCommissions").value(50))
+                .andExpect(jsonPath("$.content[0].refusedCommissionDetails.length()").value(1))
+                .andExpect(jsonPath("$.content[0].refusedCommissionDetails[0].commissionId").value(refused))
+                .andExpect(jsonPath("$.content[0].refusedCommissionDetails[0].reason").value("Order cancelled"));
+
+        mockMvc.perform(get(publisherPath).header("Authorization", "Bearer " + accessTokenFor(otherPublisher)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].participationId").value(otherParticipation))
+                .andExpect(jsonPath("$.content[0].conversionCount").value(0))
+                .andExpect(jsonPath("$.content[0].approvedCommissions").value(0))
+                .andExpect(jsonPath("$.content[0].refusedCommissionDetails").isEmpty());
+
+        mockMvc.perform(get(advertiserPath).param("size", "1").param("page", "0")
+                        .header("Authorization", "Bearer " + advertiserToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].campaignId").value(emptyCampaign))
+                .andExpect(jsonPath("$.content[0].billableClicks").value(0))
+                .andExpect(jsonPath("$.content[0].conversionCount").value(0))
+                .andExpect(jsonPath("$.content[0].committedBudget").value(0));
+        mockMvc.perform(get(advertiserPath).param("size", "1").param("page", "1")
+                        .header("Authorization", "Bearer " + advertiserToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].campaignId").value(campaign))
+                .andExpect(jsonPath("$.content[0].billableClicks").value(2))
+                .andExpect(jsonPath("$.content[0].nonBillableClicks").value(1))
+                .andExpect(jsonPath("$.content[0].conversionCount").value(2))
+                .andExpect(jsonPath("$.content[0].approvedCommissions").value(50))
+                .andExpect(jsonPath("$.content[0].refusedCommissions").value(50))
+                .andExpect(jsonPath("$.content[0].totalBudget").value(1000))
+                .andExpect(jsonPath("$.content[0].committedBudget").value(50));
+        mockMvc.perform(get(advertiserPath).header("Authorization", "Bearer " + accessTokenFor(otherAdvertiser)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].campaignId").value(otherCampaign));
+        mockMvc.perform(get(advertiserPath).header("Authorization", "Bearer " + publisherToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(publisherPath).header("Authorization", "Bearer " + advertiserToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(advertiserPath)).andExpect(status().isUnauthorized());
     }
 
     private MockHttpServletRequestBuilder joinRequest(long campaign, long profileId) {

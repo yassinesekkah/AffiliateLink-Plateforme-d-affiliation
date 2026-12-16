@@ -18,6 +18,8 @@ import com.affiliatelink.profile.ProfileApi;
 import org.aspectj.weaver.tools.cache.CacheStatistics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -254,6 +256,19 @@ public class CampaignService implements OfferApi {
                         campaign.getPayoutValue(),
                         campaign.getPayoutModel() == PayoutModel.CPC,
                         campaign.getPayoutModel() == PayoutModel.CPA_PERCENT
+                ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<DashboardCampaign> findDashboardCampaigns(
+            Long advertiserId, Pageable pageable
+    ) {
+        return campaignRepository.findByOffer_AdvertiserId(advertiserId, pageable)
+                .map(campaign -> new DashboardCampaign(
+                        campaign.getId(),
+                        campaign.getName(),
+                        campaign.getBudget()
                 ));
     }
 }
