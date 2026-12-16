@@ -48,7 +48,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"spring.docker.compose.enabled=false", "server.address=127.0.0.1"})
+        properties = {"spring.docker.compose.enabled=false", "server.address=127.0.0.1",
+                "affiliate.postback.requests-per-minute=5"})
 @Testcontainers
 @RecordApplicationEvents
 class FullIntegrationIT {
@@ -71,9 +72,9 @@ class FullIntegrationIT {
     @BeforeEach
     void cleanDatabase() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webContext).apply(springSecurity()).build();
-        // All HTTP requests commit normally; reset only the disposable test database.
+        // Keep IDs unique across tests because the in-memory quota survives database cleanup.
         jdbc.execute("TRUNCATE TABLE affiliate_commissions, affiliate_conversions, affiliate_participations, offer_offer_tags, offer_tags, offer_campaigns, offer_offers, "
-                + "security_credentials, profile_publishers, profile_advertisers, profile_profiles RESTART IDENTITY CASCADE");
+                + "security_credentials, profile_publishers, profile_advertisers, profile_profiles CASCADE");
     }
 
     @Test
@@ -182,6 +183,44 @@ class FullIntegrationIT {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail").value("Type de conversion incompatible avec la campagne."));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isZero();
+    }
+
+    @Test
+    void postbackQuotaIsSharedByOneAdvertisersTokensAndIsolatedFromOtherAdvertisers() throws Exception {
+        long salma = activeAdvertiser("quota-salma@example.test");
+        long karim = activeAdvertiser("quota-karim@example.test");
+        UUID salmaClick = seedConversionClick(salma, "0 minutes");
+        UUID karimClick = seedConversionClick(karim, "0 minutes");
+        String salmaToken = issuePostbackToken(salma);
+        String salmaSecondToken = issuePostbackToken(salma);
+        String karimToken = issuePostbackToken(karim);
+
+        var sale = budgetPostback(salmaToken, salmaClick, "QUOTA-SALMA");
+        var created = client.send(sale, HttpResponse.BodyHandlers.ofString());
+        assertThat(created.statusCode()).isEqualTo(201);
+        String conversionId = JsonPath.read(created.body(), "$.id");
+        for (int replay = 0; replay < 4; replay++) {
+            var response = client.send(sale, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(response.body(), "$.id")).isEqualTo(conversionId);
+        }
+
+        var denied = client.send(budgetPostback(salmaSecondToken, salmaClick, "QUOTA-REJECTED"),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(denied.statusCode()).isEqualTo(429);
+        assertThat(denied.headers().firstValue("Content-Type")).hasValueSatisfying(
+                value -> assertThat(MediaType.parseMediaType(value)).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON));
+        assertThat(denied.headers().firstValue("Retry-After")).hasValueSatisfying(
+                value -> assertThat(Long.parseLong(value)).isBetween(1L, 60L));
+        assertThat(JsonPath.<Integer>read(denied.body(), "$.status")).isEqualTo(429);
+        assertThat(JsonPath.<String>read(denied.body(), "$.instance")).isEqualTo("/api/v1/postbacks");
+
+        var other = client.send(budgetPostback(karimToken, karimClick, "QUOTA-KARIM"),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(other.statusCode()).isEqualTo(201);
+        assertThat(jdbc.queryForList("SELECT order_id FROM affiliate_conversions", String.class))
+                .containsExactlyInAnyOrder("QUOTA-SALMA", "QUOTA-KARIM");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_commissions", Long.class)).isEqualTo(2L);
     }
 
     @Test
