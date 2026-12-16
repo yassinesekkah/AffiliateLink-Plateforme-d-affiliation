@@ -1,36 +1,27 @@
 package com.affiliatelink.offer.listener;
 
-import com.affiliatelink.offer.entity.Campaign;
-import com.affiliatelink.offer.entity.CampaignStatus;
-import com.affiliatelink.offer.repository.CampaignRepository;
+import com.affiliatelink.common.BudgetEpuise;
+import com.affiliatelink.offer.service.CampaignService;
 import com.affiliatelink.profile.ProfileSuspended;
 import org.springframework.stereotype.Component;
 import org.springframework.modulith.events.ApplicationModuleListener;
 
-import java.util.List;
-
 @Component
 public class CampaignSuspensionListener {
 
-    private final CampaignRepository campaignRepository;
+    private final CampaignService campaigns;
 
-    public CampaignSuspensionListener(
-            CampaignRepository campaignRepository
-    ) {
-        this.campaignRepository = campaignRepository;
+    public CampaignSuspensionListener(CampaignService campaigns) {
+        this.campaigns = campaigns;
     }
 
     @ApplicationModuleListener
     public void onProfileSuspended(ProfileSuspended event) {
+        campaigns.pauseAfterAdvertiserSuspension(event.profileId());
+    }
 
-        List<Campaign> campaigns =
-                campaignRepository.findByOfferAdvertiserIdAndStatus(
-                        event.profileId(),
-                        CampaignStatus.ACTIVE
-                );
-
-        for (Campaign campaign : campaigns) {
-            campaign.changeStatus(CampaignStatus.PAUSED);
-        }
+    @ApplicationModuleListener
+    public void onBudgetExhausted(BudgetEpuise event) {
+        campaigns.pauseAfterBudgetExhaustion(event.campaignId());
     }
 }

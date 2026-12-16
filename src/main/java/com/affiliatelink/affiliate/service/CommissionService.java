@@ -34,7 +34,7 @@ public class CommissionService {
 
     @Transactional
     public void recordBillableClick(Long campaignId, UUID clickId) {
-        CommissionTerms terms = lockCampaign(campaignId);
+        CommissionTerms terms = lockActiveCampaign(campaignId);
 
         if (!terms.payPerClick() || commissions.existsByClickId(clickId)) {
             return;
@@ -50,7 +50,7 @@ public class CommissionService {
 
     @Transactional
     public void recordConversion(Long campaignId, UUID conversionId, BigDecimal saleAmount) {
-        CommissionTerms terms = lockCampaign(campaignId);
+        CommissionTerms terms = lockActiveCampaign(campaignId);
 
         if (commissions.existsByConversionId(conversionId)) {
             return;
@@ -86,6 +86,14 @@ public class CommissionService {
     private CommissionTerms lockCampaign(Long campaignId) {
         return offers.lockCampaignForCommission(campaignId)
                 .orElseThrow(() -> new ResourceNotFoundException("Campagne introuvable."));
+    }
+
+    private CommissionTerms lockActiveCampaign(Long campaignId) {
+        var terms = lockCampaign(campaignId);
+        if (!terms.active()) {
+            throw new BusinessConflictException("La campagne n'est pas active.");
+        }
+        return terms;
     }
 
     private BigDecimal remainingBudget(Long campaignId, BigDecimal budget) {

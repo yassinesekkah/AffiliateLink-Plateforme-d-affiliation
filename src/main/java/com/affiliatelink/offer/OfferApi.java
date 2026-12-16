@@ -23,7 +23,8 @@ public interface OfferApi {
             BigDecimal budget,
             BigDecimal payoutValue,
             boolean payPerClick,
-            boolean percentage
+            boolean percentage,
+            boolean active
     ) {}
 
     Page<DashboardCampaign> findDashboardCampaigns(Long advertiserId, Pageable pageable);
