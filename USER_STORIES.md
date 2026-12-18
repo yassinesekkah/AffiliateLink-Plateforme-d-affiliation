@@ -55,10 +55,12 @@ En tant qu’exploitant, je veux consulter la santé et la version de l’applic
 
 En tant que personne chargée du support, je veux retrouver les décisions métier d’un postback pour comprendre une conversion manquante.
 
-- [ ] Les logs structurés identifient les étapes utiles et les résultats métier. Ils couvrent notamment les acceptations, doublons, refus et limitations de postbacks.
-- [ ] Les logs et leurs champs structurés sont vérifiés sur des scénarios de démo. Ils excluent les données personnelles, les secrets, les tokens, les adresses IP et les payloads bruts.
+- [x] Les logs structurés identifient les étapes utiles et les résultats métier. Ils couvrent notamment les acceptations, doublons, refus et limitations de postbacks.
+- [x] Les logs et leurs champs structurés sont vérifiés sur des scénarios de démo. Les événements de postback excluent les données personnelles, les secrets, les tokens, les adresses IP et les payloads bruts.
 
 À expliquer en démo — comment un code de raison permet de diagnostiquer un refus.
+
+Dans la console ou `logs/affiliatelink.log`, filtrer les lignes JSON avec `event=postback`. Un événement expose `resultat`, le code `raison` pour un refus métier ou le délai `retry_after_seconds` pour une limitation.
 
 ## Jour 2 — Métriques, traces et Grafana
 
@@ -117,3 +119,4 @@ En tant qu’exploitant, je veux démarrer la stack d’observabilité avec Dock
 | 2026-12-17 | US9 | Les trois services lisent la configuration validée. `mvn test "-Dtest=AffiliatePropertiesTest,PostbackRateLimiterTest"` a exécuté 6 tests avec succès. | Exécuter les trois scénarios HTTP avec Docker Desktop démarré pour valider le comportement complet. |
 | 2026-12-17 | US10 | Spring Boot 4.1.2, 103 tests Surefire réussis et JAR construit. Le même JAR a démarré en dev, test et prod avec PostgreSQL temporaire. Prod a refusé le démarrage sans clés dans l’environnement malgré un `.env` local. | Docker indisponible pour Failsafe. `.env` est ignoré et absent de l’historique Git accessible. Reprendre la vérification des autres fichiers suivis et lancer `mvn clean verify` avec Docker Desktop. |
 | 2026-12-18 | US11 | Probes publiques, santé générale et informations réservées aux administrateurs. Test d’intégration ciblé réussi avec Testcontainers, ainsi que les 41 tests de `CampaignServiceTest`. | Commencer les logs structurés de l’US12. |
+| 2026-12-18 | US12 | Logs ECS en console et fichier. `mvn verify` a validé 103 tests Surefire, 133 tests Failsafe et le seuil JaCoCo. Les nouveaux scénarios vérifient les décisions postback, les raisons, le délai de limitation et l’absence des données de requête dans les événements. | Réutiliser les décisions métier pour les métriques de l’US13. |

@@ -2,6 +2,8 @@ package com.affiliatelink.affiliate.service;
 
 import com.affiliatelink.affiliate.entity.Commission;
 import com.affiliatelink.affiliate.entity.CommissionStatus;
+import com.affiliatelink.affiliate.logging.PostbackLog;
+import com.affiliatelink.affiliate.logging.PostbackLog.RefusalReason;
 import com.affiliatelink.affiliate.repository.CommissionRepository;
 import com.affiliatelink.common.BudgetEpuise;
 import com.affiliatelink.common.exception.BusinessConflictException;
@@ -50,18 +52,29 @@ public class CommissionService {
 
     @Transactional
     public void recordConversion(Long campaignId, UUID conversionId, BigDecimal saleAmount) {
-        CommissionTerms terms = lockActiveCampaign(campaignId);
+        CommissionTerms terms;
+        try {
+            terms = lockActiveCampaign(campaignId);
+        } catch (ResourceNotFoundException exception) {
+            PostbackLog.refused(RefusalReason.CAMPAGNE_INTROUVABLE);
+            throw exception;
+        } catch (BusinessConflictException exception) {
+            PostbackLog.refused(RefusalReason.CAMPAGNE_INACTIVE);
+            throw exception;
+        }
 
         if (commissions.existsByConversionId(conversionId)) {
             return;
         }
         if (terms.payPerClick()) {
+            PostbackLog.refused(RefusalReason.TYPE_INCOMPATIBLE);
             throw new BusinessConflictException("Une campagne CPC rémunère les clics facturables.");
         }
 
         BigDecimal amount = terms.payoutValue();
         if (terms.percentage()) {
             if (saleAmount == null || saleAmount.signum() <= 0) {
+                PostbackLog.refused(RefusalReason.MONTANT_VENTE_REQUIS);
                 throw new BusinessConflictException("Le montant de vente est requis pour une campagne CPA_PERCENT.");
             }
             amount = saleAmount.multiply(terms.payoutValue())
@@ -70,10 +83,12 @@ public class CommissionService {
         }
 
         if (amount.signum() < 0 || (amount.signum() == 0 && !terms.percentage())) {
+            PostbackLog.refused(RefusalReason.MONTANT_COMMISSION_INVALIDE);
             throw new BusinessConflictException("Montant de commission invalide.");
         }
         BigDecimal remaining = remainingBudget(campaignId, terms.budget());
         if (remaining.compareTo(amount) < 0) {
+            PostbackLog.refused(RefusalReason.BUDGET_EPUISE);
             throw new BusinessConflictException("Budget de campagne insuffisant.");
         }
 

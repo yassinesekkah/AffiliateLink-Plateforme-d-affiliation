@@ -2,6 +2,7 @@ package com.affiliatelink.affiliate.controller;
 
 import com.affiliatelink.affiliate.dto.ConversionResponse;
 import com.affiliatelink.affiliate.dto.PostbackRequest;
+import com.affiliatelink.affiliate.logging.PostbackLog;
 import com.affiliatelink.affiliate.service.ConversionService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ public class PostbackController {
         }
 
         var result = conversions.register(advertiserId, request);
+        PostbackLog.processed(result.created());
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(result.conversion());
     }

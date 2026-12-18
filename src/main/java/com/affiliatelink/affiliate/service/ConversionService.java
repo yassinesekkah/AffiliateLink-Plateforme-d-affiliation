@@ -4,6 +4,8 @@ import com.affiliatelink.affiliate.config.AffiliateProperties;
 import com.affiliatelink.affiliate.dto.ConversionResponse;
 import com.affiliatelink.affiliate.dto.PostbackRequest;
 import com.affiliatelink.affiliate.entity.Conversion;
+import com.affiliatelink.affiliate.logging.PostbackLog;
+import com.affiliatelink.affiliate.logging.PostbackLog.RefusalReason;
 import com.affiliatelink.affiliate.repository.AffiliateClickRepository;
 import com.affiliatelink.affiliate.repository.ConversionRepository;
 import com.affiliatelink.affiliate.repository.ParticipationRepository;
@@ -49,17 +51,28 @@ public class ConversionService {
         }
 
         var click = clicks.findById(request.clickId())
-                .orElseThrow(() -> new ResourceNotFoundException("Clic introuvable."));
+                .orElseThrow(() -> {
+                    PostbackLog.refused(RefusalReason.CLIC_INCONNU);
+                    return new ResourceNotFoundException("Clic introuvable.");
+                });
         var participation = participations.findById(click.getParticipationId())
-                .orElseThrow(() -> new ResourceNotFoundException("Participation introuvable."));
+                .orElseThrow(() -> {
+                    PostbackLog.refused(RefusalReason.PARTICIPATION_INTROUVABLE);
+                    return new ResourceNotFoundException("Participation introuvable.");
+                });
         var campaign = offers.findCampaignForPostback(participation.getCampaignId())
-                .orElseThrow(() -> new ResourceNotFoundException("Campagne introuvable."));
+                .orElseThrow(() -> {
+                    PostbackLog.refused(RefusalReason.CAMPAGNE_INTROUVABLE);
+                    return new ResourceNotFoundException("Campagne introuvable.");
+                });
         if (!advertiserId.equals(campaign.advertiserId())) {
+            PostbackLog.refused(RefusalReason.AUTRE_MARQUE);
             throw new AccessDeniedException("Cette campagne appartient à un autre advertiser.");
         }
 
         Instant now = Instant.now();
         if (click.getClickedAt().isBefore(now.minus(properties.getAttributionWindow()))) {
+            PostbackLog.refused(RefusalReason.FENETRE_DEPASSEE);
             throw new BusinessConflictException("La fenêtre d'attribution est dépassée.");
         }
         boolean acceptedType = switch (request.type()) {
@@ -67,6 +80,7 @@ public class ConversionService {
             case SALE -> campaign.acceptsSale();
         };
         if (!acceptedType) {
+            PostbackLog.refused(RefusalReason.TYPE_INCOMPATIBLE);
             throw new BusinessConflictException("Type de conversion incompatible avec la campagne.");
         }
 
@@ -100,6 +114,7 @@ public class ConversionService {
         if (!stored.getClickId().equals(request.clickId())
                 || stored.getType() != request.type()
                 || !sameAmount(stored.getSaleAmount(), request.saleAmount())) {
+            PostbackLog.refused(RefusalReason.COMMANDE_INCOMPATIBLE);
             throw new BusinessConflictException(
                     "Cet orderId est déjà associé à une autre déclaration.");
         }

@@ -10,10 +10,13 @@ import com.affiliatelink.security.refresh.RefreshTokenService;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
@@ -118,6 +121,73 @@ class FullIntegrationIT {
                 .andExpect(jsonPath("$.app.contact").isNotEmpty())
                 .andExpect(jsonPath("$.app.developer").isNotEmpty())
                 .andExpect(jsonPath("$.build.version").isNotEmpty());
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void postbackDecisionsAreLoggedAsJsonWithoutRequestData(CapturedOutput output) throws Exception {
+        String email = "private-postback-email@example.test";
+        String orderId = "private-postback-order";
+        long owner = activeAdvertiser(email);
+        long other = activeAdvertiser("other-postback-owner@example.test");
+        UUID click = seedConversionClick(owner, "0 minutes");
+        UUID oldClick = seedConversionClick(owner, "31 days");
+        String token = issuePostbackToken(owner);
+        String otherToken = issuePostbackToken(other);
+
+        mockMvc.perform(conversionPost(token, click, orderId, "SALE")).andExpect(status().isCreated());
+        mockMvc.perform(conversionPost(token, click, orderId, "SALE")).andExpect(status().isOk());
+        mockMvc.perform(conversionPost(token, oldClick, orderId + "-old", "SALE")).andExpect(status().isConflict());
+        mockMvc.perform(conversionPost(token, UUID.randomUUID(), orderId + "-missing", "SALE"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(conversionPost(token, click, orderId + "-wrong-type", "SIGNUP"))
+                .andExpect(status().isConflict());
+        var limitedResponse = mockMvc.perform(conversionPost(token, click, orderId, "SALE"))
+                .andExpect(status().isTooManyRequests()).andReturn().getResponse();
+        mockMvc.perform(conversionPost(otherToken, click, orderId + "-other", "SALE"))
+                .andExpect(status().isForbidden());
+
+        var logs = postbackLogLines(output);
+        assertThat(logs)
+                .allSatisfy(line -> assertThat(line).doesNotContain(
+                        token, otherToken, email, orderId, click.toString(), oldClick.toString(),
+                        "127.0.0.1", "\"clickId\"", "\"orderId\"", "\"saleAmount\""))
+                .extracting(line -> JsonPath.<String>read(line, "$.resultat"))
+                .containsExactly("accepte", "doublon", "refuse", "refuse", "refuse", "limite", "refuse");
+        assertThat(List.of(logs.get(2), logs.get(3), logs.get(4), logs.get(6)))
+                .extracting(line -> JsonPath.<String>read(line, "$.raison"))
+                .containsExactly("FENETRE_DEPASSEE", "CLIC_INCONNU", "TYPE_INCOMPATIBLE", "AUTRE_MARQUE");
+        assertThat(JsonPath.<Number>read(logs.get(5), "$.retry_after_seconds").longValue())
+                .isEqualTo(Long.parseLong(limitedResponse.getHeader("Retry-After")));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void postbackBudgetRejectionIsLoggedAfterTheDecision(CapturedOutput output) throws Exception {
+        long owner = activeAdvertiser("postback-log-budget@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPA_PERCENT", 20, 100);
+        UUID click = seedClickForCampaign(campaign, "0 minutes");
+        String token = issuePostbackToken(owner);
+        String payload = """
+                {"clickId":"%s","orderId":"budget-log-order","type":"SALE","saleAmount":600.00}
+                """.formatted(click);
+
+        mockMvc.perform(post("/api/v1/postbacks").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isConflict());
+
+        assertThat(postbackLogLines(output)).singleElement().satisfies(line -> {
+            assertThat(JsonPath.<String>read(line, "$.resultat")).isEqualTo("refuse");
+            assertThat(JsonPath.<String>read(line, "$.raison")).isEqualTo("BUDGET_EPUISE");
+            assertThat(line).doesNotContain(token, click.toString(), "budget-log-order", "600.00");
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isZero();
+    }
+
+    private List<String> postbackLogLines(CapturedOutput output) {
+        return output.getOut().lines()
+                .filter(line -> line.contains("\"event\":\"postback\""))
+                .toList();
     }
 
     @Test
