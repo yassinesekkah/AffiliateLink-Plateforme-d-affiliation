@@ -1,7 +1,7 @@
 package com.affiliatelink.affiliate.service;
 
+import com.affiliatelink.affiliate.config.AffiliateProperties;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayDeque;
@@ -22,10 +22,8 @@ public class PostbackRateLimiter {
             new ConcurrentHashMap<>();
 
     @Autowired
-    public PostbackRateLimiter(
-            @Value("${affiliate.postback.requests-per-minute}") int requestsPerMinute
-    ) {
-        this(requestsPerMinute, System::nanoTime);
+    public PostbackRateLimiter(AffiliateProperties properties) {
+        this(properties.getPostback().getRequestsPerMinute(), System::nanoTime);
     }
 
     PostbackRateLimiter(int requestsPerMinute, LongSupplier nanoTime) {

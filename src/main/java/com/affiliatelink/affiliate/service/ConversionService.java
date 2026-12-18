@@ -1,5 +1,6 @@
 package com.affiliatelink.affiliate.service;
 
+import com.affiliatelink.affiliate.config.AffiliateProperties;
 import com.affiliatelink.affiliate.dto.ConversionResponse;
 import com.affiliatelink.affiliate.dto.PostbackRequest;
 import com.affiliatelink.affiliate.entity.Conversion;
@@ -15,14 +16,13 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
 @Service
 public class ConversionService {
 
-    private static final Duration ATTRIBUTION_WINDOW = Duration.ofDays(30);
+    private final AffiliateProperties properties;
 
     private final ConversionRepository conversions;
     private final AffiliateClickRepository clicks;
@@ -31,7 +31,9 @@ public class ConversionService {
     private final CommissionService commissions;
 
     public ConversionService(ConversionRepository conversions, AffiliateClickRepository clicks,
-                             ParticipationRepository participations, OfferApi offers, CommissionService commissions) {
+                             ParticipationRepository participations, OfferApi offers, CommissionService commissions,
+                             AffiliateProperties properties) {
+        this.properties = properties;
         this.conversions = conversions;
         this.clicks = clicks;
         this.participations = participations;
@@ -57,7 +59,7 @@ public class ConversionService {
         }
 
         Instant now = Instant.now();
-        if (click.getClickedAt().isBefore(now.minus(ATTRIBUTION_WINDOW))) {
+        if (click.getClickedAt().isBefore(now.minus(properties.getAttributionWindow()))) {
             throw new BusinessConflictException("La fenêtre d'attribution est dépassée.");
         }
         boolean acceptedType = switch (request.type()) {

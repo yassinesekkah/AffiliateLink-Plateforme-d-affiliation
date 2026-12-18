@@ -19,6 +19,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
@@ -52,8 +54,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"spring.docker.compose.enabled=false", "server.address=127.0.0.1",
-                "affiliate.postback.requests-per-minute=5"})
+        properties = {"server.address=127.0.0.1", "affiliate.postback.requests-per-minute=5"})
+@ActiveProfiles("test")
+@TestPropertySource(locations = "classpath:/affiliate-test-fixtures.properties")
 @Testcontainers
 @RecordApplicationEvents
 class FullIntegrationIT {
