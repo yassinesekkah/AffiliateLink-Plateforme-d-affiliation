@@ -7,6 +7,7 @@ import com.affiliatelink.security.authentication.CustomUserDetailsService.Profil
 import com.affiliatelink.security.authentication.JwtService;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import com.affiliatelink.security.refresh.RefreshTokenService;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,7 +58,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"server.address=127.0.0.1", "affiliate.postback.requests-per-minute=5"})
+        properties = {"server.address=127.0.0.1", "affiliate.postback.requests-per-minute=5",
+                "management.endpoints.web.exposure.include=health,info,metrics"})
 @ActiveProfiles("test")
 @TestPropertySource(locations = "classpath:/affiliate-test-fixtures.properties")
 @Testcontainers
@@ -77,6 +79,7 @@ class FullIntegrationIT {
     @Autowired JwtService jwtTokens;
     @Autowired ApplicationEventPublisher eventPublisher;
     @Autowired TransactionTemplate transactions;
+    @Autowired MeterRegistry meters;
     @Value("${local.server.port}") int port;
     private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     MockMvc mockMvc;
@@ -104,7 +107,7 @@ class FullIntegrationIT {
                     .andExpect(jsonPath("$.components").doesNotExist());
         }
 
-        for (String endpoint : List.of("health", "info")) {
+        for (String endpoint : List.of("health", "info", "metrics", "metrics/jvm.memory.used")) {
             mockMvc.perform(get("/actuator/{endpoint}", endpoint))
                     .andExpect(status().isUnauthorized());
             mockMvc.perform(get("/actuator/{endpoint}", endpoint).header("Authorization", advertiserBearer))
@@ -121,11 +124,22 @@ class FullIntegrationIT {
                 .andExpect(jsonPath("$.app.contact").isNotEmpty())
                 .andExpect(jsonPath("$.app.developer").isNotEmpty())
                 .andExpect(jsonPath("$.build.version").isNotEmpty());
+        mockMvc.perform(get("/actuator/metrics/jvm.memory.used").header("Authorization", adminBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("jvm.memory.used"));
     }
 
     @Test
     @ExtendWith(OutputCaptureExtension.class)
     void postbackDecisionsAreLoggedAsJsonWithoutRequestData(CapturedOutput output) throws Exception {
+        long accepted = postbacks("accepte", "AUCUNE");
+        long duplicate = postbacks("doublon", "AUCUNE");
+        long expired = postbacks("refuse", "FENETRE_DEPASSEE");
+        long missing = postbacks("refuse", "CLIC_INCONNU");
+        long wrongType = postbacks("refuse", "TYPE_INCOMPATIBLE");
+        long wrongOwner = postbacks("refuse", "AUTRE_MARQUE");
+        double limited = counter("affiliate.postbacks.limites");
+        double commissions = counter("affiliate.commissions", "modele", "CPA");
         String email = "private-postback-email@example.test";
         String orderId = "private-postback-order";
         long owner = activeAdvertiser(email);
@@ -159,11 +173,23 @@ class FullIntegrationIT {
                 .containsExactly("FENETRE_DEPASSEE", "CLIC_INCONNU", "TYPE_INCOMPATIBLE", "AUTRE_MARQUE");
         assertThat(JsonPath.<Number>read(logs.get(5), "$.retry_after_seconds").longValue())
                 .isEqualTo(Long.parseLong(limitedResponse.getHeader("Retry-After")));
+        assertThat(postbacks("accepte", "AUCUNE")).isEqualTo(accepted + 1);
+        assertThat(postbacks("doublon", "AUCUNE")).isEqualTo(duplicate + 1);
+        assertThat(postbacks("refuse", "FENETRE_DEPASSEE")).isEqualTo(expired + 1);
+        assertThat(postbacks("refuse", "CLIC_INCONNU")).isEqualTo(missing + 1);
+        assertThat(postbacks("refuse", "TYPE_INCOMPATIBLE")).isEqualTo(wrongType + 1);
+        assertThat(postbacks("refuse", "AUTRE_MARQUE")).isEqualTo(wrongOwner + 1);
+        assertThat(counter("affiliate.postbacks.limites")).isEqualTo(limited + 1);
+        assertThat(counter("affiliate.commissions", "modele", "CPA")).isEqualTo(commissions + 1);
+        assertThat(meters.get("affiliate.postbacks").tags("resultat", "accepte", "raison", "AUCUNE")
+                .timer().totalTime(TimeUnit.NANOSECONDS)).isPositive();
     }
 
     @Test
     @ExtendWith(OutputCaptureExtension.class)
     void postbackBudgetRejectionIsLoggedAfterTheDecision(CapturedOutput output) throws Exception {
+        long budgetRefusals = postbacks("refuse", "BUDGET_EPUISE");
+        double commissions = counter("affiliate.commissions", "modele", "CPA");
         long owner = activeAdvertiser("postback-log-budget@example.test");
         long campaign = seedCommissionCampaign(owner, "CPA_PERCENT", 20, 100);
         UUID click = seedClickForCampaign(campaign, "0 minutes");
@@ -182,6 +208,18 @@ class FullIntegrationIT {
             assertThat(line).doesNotContain(token, click.toString(), "budget-log-order", "600.00");
         });
         assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isZero();
+        assertThat(postbacks("refuse", "BUDGET_EPUISE")).isEqualTo(budgetRefusals + 1);
+        assertThat(counter("affiliate.commissions", "modele", "CPA")).isEqualTo(commissions);
+    }
+
+    private double counter(String name, String... tags) {
+        var counter = meters.find(name).tags(tags).counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    private long postbacks(String result, String reason) {
+        var timer = meters.find("affiliate.postbacks").tags("resultat", result, "raison", reason).timer();
+        return timer == null ? 0 : timer.count();
     }
 
     private List<String> postbackLogLines(CapturedOutput output) {
@@ -362,6 +400,10 @@ class FullIntegrationIT {
 
     @Test
     void cpcBudgetExhaustionPausesCampaignAndStopsRedirects(ApplicationEvents events) throws Exception {
+        double billable = counter("affiliate.clics", "facturable", "true");
+        double nonBillable = counter("affiliate.clics", "facturable", "false");
+        double commissions = counter("affiliate.commissions", "modele", "CPC");
+        double paused = counter("affiliate.campagnes.pauses", "cause", "budget_epuise");
         long owner = activeAdvertiser("cpc-budget@example.test");
         long publisher = activePublisher("cpc-publisher@example.test");
         long campaign = seedCommissionCampaign(owner, "CPC", 400, 1000);
@@ -385,6 +427,10 @@ class FullIntegrationIT {
                 .andExpect(status().isNotFound());
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_clicks", Long.class)).isEqualTo(3L);
+        assertThat(counter("affiliate.clics", "facturable", "true")).isEqualTo(billable + 2);
+        assertThat(counter("affiliate.clics", "facturable", "false")).isEqualTo(nonBillable + 1);
+        assertThat(counter("affiliate.commissions", "modele", "CPC")).isEqualTo(commissions + 2);
+        assertThat(counter("affiliate.campagnes.pauses", "cause", "budget_epuise")).isEqualTo(paused + 1);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM affiliate_commissions
                 WHERE campaign_id = ? AND click_id IS NOT NULL AND status = 'EN_ATTENTE'
@@ -401,6 +447,8 @@ class FullIntegrationIT {
     @ParameterizedTest
     @ValueSource(strings = {"PAUSED", "ENDED"})
     void stoppingCampaignBlocksNewConversionsAndKeepsExistingCommissionDecisions(String stoppedStatus) throws Exception {
+        double budgetPauses = counter("affiliate.campagnes.pauses", "cause", "budget_epuise");
+        double suspensionPauses = counter("affiliate.campagnes.pauses", "cause", "advertiser_suspendu");
         long owner = activeAdvertiser("campaign-stop@example.test");
         long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 1000);
         UUID clickId = seedClickForCampaign(campaign, "0 minutes");
@@ -410,6 +458,8 @@ class FullIntegrationIT {
                 String.class, campaign);
 
         changeCampaignStatus(campaign, stoppedStatus, owner);
+        assertThat(counter("affiliate.campagnes.pauses", "cause", "budget_epuise")).isEqualTo(budgetPauses);
+        assertThat(counter("affiliate.campagnes.pauses", "cause", "advertiser_suspendu")).isEqualTo(suspensionPauses);
         mockMvc.perform(get("/r/{code}", linkCode)).andExpect(status().isNotFound());
         await().atMost(Duration.ofSeconds(10)).until(() -> activeParticipations(campaign) == 0);
 
@@ -447,6 +497,8 @@ class FullIntegrationIT {
     @ParameterizedTest
     @ValueSource(ints = {0, 10})
     void percentCommissionUsesStoredSaleAmountAndDoesNotChargeReplays(int payout) throws Exception {
+        double commissions = counter("affiliate.commissions", "modele", "CPA");
+        long otherRefusals = postbacks("refuse", "AUCUNE");
         long owner = activeAdvertiser("cpa-percent@example.test");
         long campaign = seedCommissionCampaign(owner, "CPA_PERCENT", payout, 100);
         UUID clickId = seedClickForCampaign(campaign, "0 minutes");
@@ -467,6 +519,19 @@ class FullIntegrationIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM affiliate_conversions", Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT amount FROM affiliate_commissions WHERE campaign_id = ?",
                 BigDecimal.class, campaign)).isEqualByComparingTo(BigDecimal.valueOf(5L * payout));
+        assertThat(counter("affiliate.commissions", "modele", "CPA")).isEqualTo(commissions + 1);
+        assertThat(postbacks("refuse", "AUCUNE")).isEqualTo(otherRefusals + 2);
+    }
+
+    @Test
+    void signupCommissionUsesCplTag() throws Exception {
+        double commissions = counter("affiliate.commissions", "modele", "CPL");
+        long owner = activeAdvertiser("cpl-metrics@example.test");
+        long campaign = seedCommissionCampaign(owner, "CPL", 2, 100);
+        UUID click = seedClickForCampaign(campaign, "0 minutes");
+        mockMvc.perform(conversionPost(issuePostbackToken(owner), click, "CPL-METRICS", "SIGNUP"))
+                .andExpect(status().isCreated());
+        assertThat(counter("affiliate.commissions", "modele", "CPL")).isEqualTo(commissions + 1);
     }
 
     @Test
@@ -491,6 +556,8 @@ class FullIntegrationIT {
 
     @Test
     void commissionDecisionsPersistAndOnlyRefusalReturnsBudget() throws Exception {
+        double approvals = counter("affiliate.commissions.decisions", "decision", "validee");
+        double refusals = counter("affiliate.commissions.decisions", "decision", "refusee");
         long owner = activeAdvertiser("commission-decisions@example.test");
         long campaign = seedCommissionCampaign(owner, "CPA_FIXED", 50, 1000);
         UUID clickId = seedClickForCampaign(campaign, "0 minutes");
@@ -511,6 +578,8 @@ class FullIntegrationIT {
                 {"status":"REFUSEE","reason":"Commande annulée"}
                 """), HttpResponse.BodyHandlers.discarding());
         assertThat(refusal.statusCode()).isEqualTo(204);
+        assertThat(counter("affiliate.commissions.decisions", "decision", "validee")).isEqualTo(approvals + 1);
+        assertThat(counter("affiliate.commissions.decisions", "decision", "refusee")).isEqualTo(refusals + 1);
         assertThat(commissionStatus(refused)).isEqualTo("REFUSEE");
         assertThat(jdbc.queryForObject("SELECT refusal_reason FROM affiliate_commissions WHERE id = ?",
                 String.class, refused)).isEqualTo("Commande annulée");
@@ -1332,6 +1401,7 @@ class FullIntegrationIT {
 
     @Test
     void suspendingAdvertiserShouldPauseTheirActiveCampaignsAndPreserveOtherCampaigns() throws Exception {
+        double paused = counter("affiliate.campagnes.pauses", "cause", "advertiser_suspendu");
         // Given
         long target = activeAdvertiser("suspended@example.com");
         long other = activeAdvertiser("other@example.com");
@@ -1360,6 +1430,7 @@ class FullIntegrationIT {
             assertThat(campaignStatus(second)).isEqualTo("PAUSED");
             assertThat(activeParticipations(first)).isZero();
             assertThat(activeParticipations(second)).isZero();
+            assertThat(counter("affiliate.campagnes.pauses", "cause", "advertiser_suspendu")).isEqualTo(paused + 2);
         });
         assertThat(campaignStatus(draft)).isEqualTo("DRAFT");
         assertThat(campaignStatus(otherActive)).isEqualTo("ACTIVE");

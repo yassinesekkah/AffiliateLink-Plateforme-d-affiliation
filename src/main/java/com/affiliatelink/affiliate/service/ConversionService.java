@@ -4,7 +4,7 @@ import com.affiliatelink.affiliate.config.AffiliateProperties;
 import com.affiliatelink.affiliate.dto.ConversionResponse;
 import com.affiliatelink.affiliate.dto.PostbackRequest;
 import com.affiliatelink.affiliate.entity.Conversion;
-import com.affiliatelink.affiliate.logging.PostbackLog;
+import com.affiliatelink.affiliate.metrics.PostbackMetrics.Attempt;
 import com.affiliatelink.affiliate.logging.PostbackLog.RefusalReason;
 import com.affiliatelink.affiliate.repository.AffiliateClickRepository;
 import com.affiliatelink.affiliate.repository.ConversionRepository;
@@ -44,35 +44,35 @@ public class ConversionService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Result register(Long advertiserId, PostbackRequest request) {
+    public Result register(Long advertiserId, PostbackRequest request, Attempt attempt) {
         var existing = conversions.findByAdvertiserIdAndOrderId(advertiserId, request.orderId());
         if (existing.isPresent()) {
-            return replay(existing.get(), request);
+            return replay(existing.get(), request, attempt);
         }
 
         var click = clicks.findById(request.clickId())
                 .orElseThrow(() -> {
-                    PostbackLog.refused(RefusalReason.CLIC_INCONNU);
+                    attempt.refused(RefusalReason.CLIC_INCONNU);
                     return new ResourceNotFoundException("Clic introuvable.");
                 });
         var participation = participations.findById(click.getParticipationId())
                 .orElseThrow(() -> {
-                    PostbackLog.refused(RefusalReason.PARTICIPATION_INTROUVABLE);
+                    attempt.refused(RefusalReason.PARTICIPATION_INTROUVABLE);
                     return new ResourceNotFoundException("Participation introuvable.");
                 });
         var campaign = offers.findCampaignForPostback(participation.getCampaignId())
                 .orElseThrow(() -> {
-                    PostbackLog.refused(RefusalReason.CAMPAGNE_INTROUVABLE);
+                    attempt.refused(RefusalReason.CAMPAGNE_INTROUVABLE);
                     return new ResourceNotFoundException("Campagne introuvable.");
                 });
         if (!advertiserId.equals(campaign.advertiserId())) {
-            PostbackLog.refused(RefusalReason.AUTRE_MARQUE);
+            attempt.refused(RefusalReason.AUTRE_MARQUE);
             throw new AccessDeniedException("Cette campagne appartient à un autre advertiser.");
         }
 
         Instant now = Instant.now();
         if (click.getClickedAt().isBefore(now.minus(properties.getAttributionWindow()))) {
-            PostbackLog.refused(RefusalReason.FENETRE_DEPASSEE);
+            attempt.refused(RefusalReason.FENETRE_DEPASSEE);
             throw new BusinessConflictException("La fenêtre d'attribution est dépassée.");
         }
         boolean acceptedType = switch (request.type()) {
@@ -80,7 +80,7 @@ public class ConversionService {
             case SALE -> campaign.acceptsSale();
         };
         if (!acceptedType) {
-            PostbackLog.refused(RefusalReason.TYPE_INCOMPATIBLE);
+            attempt.refused(RefusalReason.TYPE_INCOMPATIBLE);
             throw new BusinessConflictException("Type de conversion incompatible avec la campagne.");
         }
 
@@ -98,23 +98,25 @@ public class ConversionService {
                 advertiserId, request.orderId()).orElseThrow();
 
         if (inserted == 0) {
-            return replay(stored, request);
+            return replay(stored, request, attempt);
         }
 
         commissions.recordConversion(
                 participation.getCampaignId(),
                 stored.getId(),
-                stored.getSaleAmount()
+                stored.getSaleAmount(),
+                stored.getType(),
+                attempt
         );
 
         return new Result(toResponse(stored), true);
     }
 
-    private Result replay(Conversion stored, PostbackRequest request) {
+    private Result replay(Conversion stored, PostbackRequest request, Attempt attempt) {
         if (!stored.getClickId().equals(request.clickId())
                 || stored.getType() != request.type()
                 || !sameAmount(stored.getSaleAmount(), request.saleAmount())) {
-            PostbackLog.refused(RefusalReason.COMMANDE_INCOMPATIBLE);
+            attempt.refused(RefusalReason.COMMANDE_INCOMPATIBLE);
             throw new BusinessConflictException(
                     "Cet orderId est déjà associé à une autre déclaration.");
         }

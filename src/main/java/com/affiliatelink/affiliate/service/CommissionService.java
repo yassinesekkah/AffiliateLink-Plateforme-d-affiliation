@@ -2,10 +2,12 @@ package com.affiliatelink.affiliate.service;
 
 import com.affiliatelink.affiliate.entity.Commission;
 import com.affiliatelink.affiliate.entity.CommissionStatus;
-import com.affiliatelink.affiliate.logging.PostbackLog;
+import com.affiliatelink.affiliate.entity.ConversionType;
+import com.affiliatelink.affiliate.metrics.PostbackMetrics.Attempt;
 import com.affiliatelink.affiliate.logging.PostbackLog.RefusalReason;
 import com.affiliatelink.affiliate.repository.CommissionRepository;
 import com.affiliatelink.common.BudgetEpuise;
+import com.affiliatelink.common.CommittedCounters;
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.OfferApi;
@@ -28,7 +30,11 @@ public class CommissionService {
     private final OfferApi offers;
     private final ApplicationEventPublisher events;
 
-    public CommissionService(CommissionRepository commissions, OfferApi offers, ApplicationEventPublisher events) {
+    private final CommittedCounters counters;
+
+    public CommissionService(CommissionRepository commissions, OfferApi offers, ApplicationEventPublisher events,
+                             CommittedCounters counters) {
+        this.counters = counters;
         this.commissions = commissions;
         this.offers = offers;
         this.events = events;
@@ -46,20 +52,22 @@ public class CommissionService {
         BigDecimal remaining = remainingBudget(campaignId, terms.budget());
         if (remaining.compareTo(amount) >= 0) {
             commissions.save(Commission.forClick(campaignId, clickId, amount));
+            counters.increment("affiliate.commissions", "modele", "CPC");
             publishIfExhausted(campaignId, terms, remaining.subtract(amount));
         }
     }
 
     @Transactional
-    public void recordConversion(Long campaignId, UUID conversionId, BigDecimal saleAmount) {
+    public void recordConversion(Long campaignId, UUID conversionId, BigDecimal saleAmount,
+                                 ConversionType type, Attempt attempt) {
         CommissionTerms terms;
         try {
             terms = lockActiveCampaign(campaignId);
         } catch (ResourceNotFoundException exception) {
-            PostbackLog.refused(RefusalReason.CAMPAGNE_INTROUVABLE);
+            attempt.refused(RefusalReason.CAMPAGNE_INTROUVABLE);
             throw exception;
         } catch (BusinessConflictException exception) {
-            PostbackLog.refused(RefusalReason.CAMPAGNE_INACTIVE);
+            attempt.refused(RefusalReason.CAMPAGNE_INACTIVE);
             throw exception;
         }
 
@@ -67,14 +75,14 @@ public class CommissionService {
             return;
         }
         if (terms.payPerClick()) {
-            PostbackLog.refused(RefusalReason.TYPE_INCOMPATIBLE);
+            attempt.refused(RefusalReason.TYPE_INCOMPATIBLE);
             throw new BusinessConflictException("Une campagne CPC rémunère les clics facturables.");
         }
 
         BigDecimal amount = terms.payoutValue();
         if (terms.percentage()) {
             if (saleAmount == null || saleAmount.signum() <= 0) {
-                PostbackLog.refused(RefusalReason.MONTANT_VENTE_REQUIS);
+                attempt.refused(RefusalReason.MONTANT_VENTE_REQUIS);
                 throw new BusinessConflictException("Le montant de vente est requis pour une campagne CPA_PERCENT.");
             }
             amount = saleAmount.multiply(terms.payoutValue())
@@ -83,16 +91,17 @@ public class CommissionService {
         }
 
         if (amount.signum() < 0 || (amount.signum() == 0 && !terms.percentage())) {
-            PostbackLog.refused(RefusalReason.MONTANT_COMMISSION_INVALIDE);
+            attempt.refused(RefusalReason.MONTANT_COMMISSION_INVALIDE);
             throw new BusinessConflictException("Montant de commission invalide.");
         }
         BigDecimal remaining = remainingBudget(campaignId, terms.budget());
         if (remaining.compareTo(amount) < 0) {
-            PostbackLog.refused(RefusalReason.BUDGET_EPUISE);
+            attempt.refused(RefusalReason.BUDGET_EPUISE);
             throw new BusinessConflictException("Budget de campagne insuffisant.");
         }
 
         commissions.save(Commission.forConversion(campaignId, conversionId, amount));
+        counters.increment("affiliate.commissions", "modele", type == ConversionType.SIGNUP ? "CPL" : "CPA");
         if (amount.signum() > 0) {
             publishIfExhausted(campaignId, terms, remaining.subtract(amount));
         }
@@ -130,11 +139,13 @@ public class CommissionService {
     @Transactional
     public void validate(Long advertiserId, Long commissionId) {
         loadOwnedCommissionForDecision(advertiserId, commissionId).validate();
+        counters.increment("affiliate.commissions.decisions", "decision", "validee");
     }
 
     @Transactional
     public void refuse(Long advertiserId, Long commissionId, String reason) {
         loadOwnedCommissionForDecision(advertiserId, commissionId).refuse(reason);
+        counters.increment("affiliate.commissions.decisions", "decision", "refusee");
     }
 
     private Commission loadOwnedCommissionForDecision(Long advertiserId, Long commissionId) {

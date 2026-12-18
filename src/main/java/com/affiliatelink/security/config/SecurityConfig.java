@@ -74,7 +74,9 @@ public class SecurityConfig {
                                 "/actuator/health/readiness").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/actuator/health",
-                                "/actuator/info").hasRole("ADMIN")
+                                "/actuator/info",
+                                "/actuator/metrics",
+                                "/actuator/metrics/*").hasRole("ADMIN")
                         .requestMatchers("/actuator", "/actuator/**").denyAll()
                         .anyRequest().authenticated())
 

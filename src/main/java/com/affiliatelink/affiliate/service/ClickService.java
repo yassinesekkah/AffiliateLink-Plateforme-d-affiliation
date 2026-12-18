@@ -4,6 +4,7 @@ import com.affiliatelink.affiliate.config.AffiliateProperties;
 import com.affiliatelink.affiliate.entity.AffiliateClick;
 import com.affiliatelink.affiliate.repository.AffiliateClickRepository;
 import com.affiliatelink.affiliate.repository.ParticipationRepository;
+import com.affiliatelink.common.CommittedCounters;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.OfferApi;
 import org.springframework.stereotype.Service;
@@ -24,11 +25,13 @@ public class ClickService {
     private final OfferApi offers;
     private final ClickIpHasher ipHasher;
     private final CommissionService commissions;
+    private final CommittedCounters counters;
 
     public ClickService(AffiliateProperties properties, ParticipationRepository participations,
                         AffiliateClickRepository clicks,
                         OfferApi offers,
-                        ClickIpHasher ipHasher, CommissionService commissions) {
+                        ClickIpHasher ipHasher, CommissionService commissions, CommittedCounters counters) {
+        this.counters = counters;
         this.properties = properties;
         this.participations = participations;
         this.clicks = clicks;
@@ -64,6 +67,7 @@ public class ClickService {
             commissions.recordBillableClick(participation.getCampaignId(), clickId);
         }
 
+        counters.increment("affiliate.clics", "facturable", Boolean.toString(billable));
         return redirect;
     }
 

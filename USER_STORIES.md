@@ -77,14 +77,16 @@ En tant qu’exploitant, je veux suivre les volumes, les refus et les durées po
 | `affiliate.commissions.decisions` | Counter | `decision=validee\|refusee` |
 | `affiliate.campagnes.pauses` | Counter | `cause=budget_epuise\|advertiser_suspendu` |
 
-- [ ] Les six métriques respectent les noms, types et tags du tableau. Les valeurs des tags sont bornées. Les identifiants de clic, commande, utilisateur ou campagne sont exclus des tags.
-- [ ] Les limites renvoyées en HTTP 429 sont comptées au point de rejet. Un replay à contenu identique est compté comme `doublon` sans nouvelle commission.
-- [ ] `CPA_FIXED` et `CPA_PERCENT` produisent tous deux le tag `CPA`. Les créations, décisions et pauses comptées correspondent à des opérations effectivement enregistrées. Une pause manuelle est hors du compteur des pauses automatiques.
-- [ ] Les métriques HTTP, JVM et pool de connexions utilisent l’instrumentation fournie par Spring Boot.
+- [x] Les six métriques respectent les noms, types et tags du tableau. Les valeurs des tags sont bornées. Les identifiants de clic, commande, utilisateur ou campagne sont exclus des tags.
+- [x] Les limites renvoyées en HTTP 429 sont comptées au point de rejet. Un replay à contenu identique est compté comme `doublon` sans nouvelle commission.
+- [x] `CPA_FIXED` et `CPA_PERCENT` produisent tous deux le tag `CPA`. Les créations, décisions et pauses comptées correspondent à des opérations effectivement enregistrées. Une pause manuelle est hors du compteur des pauses automatiques.
+- [x] Les métriques HTTP, JVM et pool de connexions utilisent l’instrumentation fournie par Spring Boot.
 
-Décision proposée à vérifier — un `orderId` réutilisé avec un contenu différent reste un refus. Le brief ne prévoit aucun tag spécifique pour ce cas. Utiliser `raison=AUCUNE` avec un code d’événement distinct dans les logs.
+Un `orderId` réutilisé avec un contenu différent est enregistré comme `refuse` et `raison=AUCUNE`. Les logs conservent le code `COMMANDE_INCOMPATIBLE`.
 
 À expliquer en démo — un timer permet de suivre le nombre et la durée des traitements. Des tags à valeurs bornées limitent le nombre de séries.
+
+En profil `dev`, consulter `/actuator/metrics` avec un jeton admin. Le détail d’une métrique accepte des filtres comme `/actuator/metrics/affiliate.postbacks?tag=resultat:refuse&tag=raison:FENETRE_DEPASSEE`. Comparer les mesures avant et après chaque scénario. Une série métier apparaît lors de son premier enregistrement.
 
 ### US14 — Relier un postback à sa trace et à ses logs
 
@@ -120,3 +122,4 @@ En tant qu’exploitant, je veux démarrer la stack d’observabilité avec Dock
 | 2026-12-17 | US10 | Spring Boot 4.1.2, 103 tests Surefire réussis et JAR construit. Le même JAR a démarré en dev, test et prod avec PostgreSQL temporaire. Prod a refusé le démarrage sans clés dans l’environnement malgré un `.env` local. | Docker indisponible pour Failsafe. `.env` est ignoré et absent de l’historique Git accessible. Reprendre la vérification des autres fichiers suivis et lancer `mvn clean verify` avec Docker Desktop. |
 | 2026-12-18 | US11 | Probes publiques, santé générale et informations réservées aux administrateurs. Test d’intégration ciblé réussi avec Testcontainers, ainsi que les 41 tests de `CampaignServiceTest`. | Commencer les logs structurés de l’US12. |
 | 2026-12-18 | US12 | Logs ECS en console et fichier. `mvn verify` a validé 103 tests Surefire, 133 tests Failsafe et le seuil JaCoCo. Les nouveaux scénarios vérifient les décisions postback, les raisons, le délai de limitation et l’absence des données de requête dans les événements. | Réutiliser les décisions métier pour les métriques de l’US13. |
+| 2026-12-18 | US13 | Six métriques Micrometer, compteurs persistants déclenchés après commit et endpoint de lecture réservé aux admins en dev. `mvn verify` a validé 103 tests Surefire, 134 tests Failsafe et le seuil JaCoCo. | Relier les traces et les logs de postback dans l’US14. |
