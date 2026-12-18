@@ -45,9 +45,9 @@ En local, lancer avec `--spring.profiles.active=dev` depuis la racine. Pour un J
 
 En tant qu’exploitant, je veux consulter la santé et la version de l’application pour vérifier un déploiement.
 
-- [ ] Actuator expose `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness` et `/actuator/info`.
-- [ ] `info` fournit le nom, la description, la version du build, le contact et le développeur.
-- [ ] Les règles d’exposition et d’accès sont explicites. Un test vérifie les accès autorisés et refusés.
+- [x] Actuator expose `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness` et `/actuator/info`.
+- [x] `info` fournit le nom, la description, la version du build, le contact et le développeur.
+- [x] Les règles d’exposition et d’accès sont explicites. Un test vérifie les accès autorisés et refusés.
 
 À expliquer en démo — la différence entre liveness et readiness, et l’origine de la version affichée.
 
@@ -116,3 +116,4 @@ En tant qu’exploitant, je veux démarrer la stack d’observabilité avec Dock
 | 2026-12-17 | US9–US15 | Brief lu et backlog initial rédigé. Implémentation et tests à faire pour ce sprint. | Reprendre par les propriétés métier et la mise à niveau Spring Boot. |
 | 2026-12-17 | US9 | Les trois services lisent la configuration validée. `mvn test "-Dtest=AffiliatePropertiesTest,PostbackRateLimiterTest"` a exécuté 6 tests avec succès. | Exécuter les trois scénarios HTTP avec Docker Desktop démarré pour valider le comportement complet. |
 | 2026-12-17 | US10 | Spring Boot 4.1.2, 103 tests Surefire réussis et JAR construit. Le même JAR a démarré en dev, test et prod avec PostgreSQL temporaire. Prod a refusé le démarrage sans clés dans l’environnement malgré un `.env` local. | Docker indisponible pour Failsafe. `.env` est ignoré et absent de l’historique Git accessible. Reprendre la vérification des autres fichiers suivis et lancer `mvn clean verify` avec Docker Desktop. |
+| 2026-12-18 | US11 | Probes publiques, santé générale et informations réservées aux administrateurs. Test d’intégration ciblé réussi avec Testcontainers, ainsi que les 41 tests de `CampaignServiceTest`. | Commencer les logs structurés de l’US12. |

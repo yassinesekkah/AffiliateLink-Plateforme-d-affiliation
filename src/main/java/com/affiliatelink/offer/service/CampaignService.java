@@ -83,13 +83,6 @@ public class CampaignService implements OfferApi {
                 && profileApi.verifyAdvertiser(campaign.getOffer().getAdvertiserId()) == AdvertiserVerification.ACTIVE;
     }
 
-    @Override
-    public Optional<String> findActiveCampaignLandingUrl(Long campaignId) {
-        return campaignRepository.findById(campaignId)
-                .filter(c -> c.getStatus() == CampaignStatus.ACTIVE)
-                .map(c -> c.getOffer().getLandingUrl());
-    }
-
     @Transactional
     public CampaignResponse create(Long offerId, CampaignRequest request, Long advertiserId) {
 

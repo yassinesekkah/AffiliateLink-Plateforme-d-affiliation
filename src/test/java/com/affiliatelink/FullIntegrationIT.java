@@ -87,6 +87,40 @@ class FullIntegrationIT {
     }
 
     @Test
+    void actuatorProbesArePublicAndHealthAndBuildInfoRequireAdmin() throws Exception {
+        long advertiser = activeAdvertiser("actuator-advertiser@example.test");
+        long administrator = activeAdvertiser("actuator-admin@example.test");
+        jdbc.update("UPDATE security_credentials SET role = 'ADMIN' WHERE profile_id = ?", administrator);
+        String advertiserBearer = "Bearer " + accessTokenFor(advertiser);
+        String adminBearer = "Bearer " + accessTokenFor(administrator);
+
+        for (String probe : List.of("liveness", "readiness")) {
+            mockMvc.perform(get("/actuator/health/{probe}", probe))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("UP"))
+                    .andExpect(jsonPath("$.components").doesNotExist());
+        }
+
+        for (String endpoint : List.of("health", "info")) {
+            mockMvc.perform(get("/actuator/{endpoint}", endpoint))
+                    .andExpect(status().isUnauthorized());
+            mockMvc.perform(get("/actuator/{endpoint}", endpoint).header("Authorization", advertiserBearer))
+                    .andExpect(status().isForbidden());
+        }
+
+        mockMvc.perform(get("/actuator/health").header("Authorization", adminBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+        mockMvc.perform(get("/actuator/info").header("Authorization", adminBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.app.name").value("AffiliateLink"))
+                .andExpect(jsonPath("$.app.description").isNotEmpty())
+                .andExpect(jsonPath("$.app.contact").isNotEmpty())
+                .andExpect(jsonPath("$.app.developer").isNotEmpty())
+                .andExpect(jsonPath("$.build.version").isNotEmpty());
+    }
+
+    @Test
     void advertiserCanIssueAPostbackTokenForTheirOwnProfile() throws Exception {
         long advertiser = activeAdvertiser("postback-owner@example.test");
         long other = activeAdvertiser("postback-other@example.test");
