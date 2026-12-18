@@ -92,11 +92,13 @@ En profil `dev`, consulter `/actuator/metrics` avec un jeton admin. Le détail d
 
 En tant que personne chargée du support, je veux ouvrir la trace d’un postback et accéder à ses logs pour voir où le traitement a abouti.
 
-- [ ] Une observation Micrometer suit le traitement d’un postback. Les traces sont exportées via OpenTelemetry et OTLP.
-- [ ] L’appender Logback OpenTelemetry exporte les logs via OTLP. Les logs produits dans le contexte de la requête portent la corrélation de trace.
-- [ ] Dans Grafana, la trace d’un postback accepté et celle d’un refus permettent chacune d’accéder aux logs correspondants.
+- [x] Une observation Micrometer suit le traitement d’un postback. Les traces sont exportées via OpenTelemetry et OTLP.
+- [x] L’appender Logback OpenTelemetry exporte les logs via OTLP. Les logs produits dans le contexte de la requête portent la corrélation de trace.
+- [x] Dans Grafana, la trace d’un postback accepté et celle d’un refus permettent chacune d’accéder aux logs correspondants.
 
 À expliquer en démo — les étapes d’une trace, le rôle du `traceId` et le chemin de l’application vers Grafana.
+
+Lancer `docker compose -f compose.observability.yaml up -d` et démarrer AffiliateLink avec le profil `dev`. Après un postback, relever son `traceId` dans `logs/affiliatelink.log`, chercher la trace dans **Grafana → Explore → Tempo**, puis sélectionner **Logs for this span** sur `affiliate.postback.process`.
 
 ### US15 — Suivre l’activité dans Grafana et préparer la démo
 
@@ -123,3 +125,4 @@ En tant qu’exploitant, je veux démarrer la stack d’observabilité avec Dock
 | 2026-12-18 | US11 | Probes publiques, santé générale et informations réservées aux administrateurs. Test d’intégration ciblé réussi avec Testcontainers, ainsi que les 41 tests de `CampaignServiceTest`. | Commencer les logs structurés de l’US12. |
 | 2026-12-18 | US12 | Logs ECS en console et fichier. `mvn verify` a validé 103 tests Surefire, 133 tests Failsafe et le seuil JaCoCo. Les nouveaux scénarios vérifient les décisions postback, les raisons, le délai de limitation et l’absence des données de requête dans les événements. | Réutiliser les décisions métier pour les métriques de l’US13. |
 | 2026-12-18 | US13 | Six métriques Micrometer, compteurs persistants déclenchés après commit et endpoint de lecture réservé aux admins en dev. `mvn verify` a validé 103 tests Surefire, 134 tests Failsafe et le seuil JaCoCo. | Relier les traces et les logs de postback dans l’US14. |
+| 2026-12-18 | US14 | L’observation crée un span métier et l’appender Logback exporte les logs de postback en OTLP. Le collecteur LGTM a reçu les exports d’un HTTP 201 et d’un HTTP 404. La requête de corrélation de Grafana a retrouvé dans Loki le même identifiant de trace et de span que dans Tempo. `mvn verify` a validé 238 tests et le seuil JaCoCo. | Exporter les métriques vers Grafana et réaliser le dashboard de l’US15. |
