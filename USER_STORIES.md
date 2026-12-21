@@ -16,11 +16,11 @@ En tant qu’exploitant, je veux ajuster les règles de suivi et de postback pou
 
 - [x] Une classe `@ConfigurationProperties` validée regroupe les durées d’attribution et de facturation des clics, ainsi que le quota de postbacks par minute.
 - [x] Les valeurs par défaut reproduisent les règles existantes. La variable `POSTBACK_REQUESTS_PER_MINUTE` reste utilisable.
-- [ ] Une surcharge de configuration change effectivement le comportement du service concerné. Une durée ou un quota invalide empêche le démarrage.
+- [x] Une surcharge de configuration change effectivement le comportement du service concerné. Une durée ou un quota invalide empêche le démarrage.
 
 À expliquer en démo — le binding de `Duration`, le chargement et la validation des propriétés.
 
-Vérifications HTTP à faire sur la base de test, en redémarrant l’application avec les valeurs de surcharge.
+Scénarios HTTP vérifiés sur PostgreSQL Testcontainers, avec un démarrage aux valeurs par défaut et un démarrage avec les surcharges.
 
 | Surcharge | Scénario | Résultat attendu |
 |---|---|---|
@@ -32,10 +32,10 @@ Vérifications HTTP à faire sur la base de test, en redémarrant l’applicatio
 
 En tant que développeur, je veux utiliser les profils `dev`, `test` et `prod` pour déployer le même JAR avec des réglages adaptés.
 
-- [ ] Le projet compile et les tests passent avec Spring Boot 4.1.2. Le build et les 103 tests Surefire ont réussi. Les tests Failsafe avec Testcontainers restent à lancer.
+- [x] Le projet compile et les tests passent avec Spring Boot 4.1.2. La vérification complète a réussi avec 104 tests Surefire, 134 tests Failsafe et le contrôle JaCoCo.
 - [x] Les trois profils sont activables à l’exécution. Les réglages communs et les surcharges de profil sont identifiables.
 - [x] La configuration de déploiement fournit les secrets prod par variables d’environnement. Le démarrage prod échoue sans les clés requises, même en présence d’un fichier `.env` local.
-- [ ] Les fichiers suivis et l’historique Git disponible sont examinés sans afficher les valeurs des secrets. Toute exposition confirmée est signalée pour rotation.
+- [x] Les fichiers suivis, l’index et l’historique Git disponible ont été examinés sans afficher les valeurs des secrets. Les identifiants fixes relevés correspondent à Docker Compose local ou aux fixtures de test. Aucun secret de production n’a été identifié par cette revue.
 
 En local, lancer avec `--spring.profiles.active=dev` depuis la racine. Pour un JAR déjà construit, démarrer PostgreSQL séparément puis fournir les variables `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` et `SPRING_DATASOURCE_PASSWORD`. En production, fournir aussi `SPRING_PROFILES_ACTIVE=prod`, `JWT_SECRET` et `AFFILIATE_CLICK_IP_HASH_SECRET` dans l’environnement du processus.
 
@@ -104,12 +104,14 @@ Lancer `docker compose -f compose.observability.yaml up -d` et démarrer Affilia
 
 En tant qu’exploitant, je veux démarrer la stack d’observabilité avec Docker Compose et retrouver les signaux métier dans un tableau de bord.
 
-- [ ] La stack `grafana/otel-lgtm` démarre via Docker Compose et reçoit les métriques, traces et logs d’AffiliateLink.
-- [ ] Le dashboard couvre les six métriques, dont le volume, les résultats, les raisons de refus et la latence des postbacks.
-- [ ] La démo montre un clic facturable et un clic non facturable, un postback accepté, son replay, un refus et un HTTP 429. Les décisions de commission et les deux causes de pause automatique sont vérifiées.
-- [ ] `mvn clean verify` passe selon [TESTING.md](TESTING.md). Les collections existantes dans [postman/collections](postman/collections/) servent de base aux scénarios.
+- [x] La stack `grafana/otel-lgtm` démarre via Docker Compose et reçoit les métriques, traces et logs d’AffiliateLink.
+- [x] Le dashboard couvre les six métriques, dont le volume, les résultats, les raisons de refus et la latence des postbacks.
+- [x] La démo montre un clic facturable et un clic non facturable, un postback accepté, son replay, un refus et un HTTP 429. Les décisions de commission et les deux causes de pause automatique sont vérifiées.
+- [x] `mvn clean verify` passe selon [TESTING.md](TESTING.md). Les collections existantes dans [postman/collections](postman/collections/) servent de base aux scénarios.
 
 À expliquer en démo — partir d’un résultat visible dans Grafana, ouvrir la trace du scénario et retrouver la raison dans les logs.
+
+Suivre le [guide de démo Grafana](observability/DEMO.md) pour lancer la stack, reproduire les scénarios et retrouver les résultats.
 
 ## Reprise dans une nouvelle session
 
@@ -126,3 +128,6 @@ En tant qu’exploitant, je veux démarrer la stack d’observabilité avec Dock
 | 2026-12-18 | US12 | Logs ECS en console et fichier. `mvn verify` a validé 103 tests Surefire, 133 tests Failsafe et le seuil JaCoCo. Les nouveaux scénarios vérifient les décisions postback, les raisons, le délai de limitation et l’absence des données de requête dans les événements. | Réutiliser les décisions métier pour les métriques de l’US13. |
 | 2026-12-18 | US13 | Six métriques Micrometer, compteurs persistants déclenchés après commit et endpoint de lecture réservé aux admins en dev. `mvn verify` a validé 103 tests Surefire, 134 tests Failsafe et le seuil JaCoCo. | Relier les traces et les logs de postback dans l’US14. |
 | 2026-12-18 | US14 | L’observation crée un span métier et l’appender Logback exporte les logs de postback en OTLP. Le collecteur LGTM a reçu les exports d’un HTTP 201 et d’un HTTP 404. La requête de corrélation de Grafana a retrouvé dans Loki le même identifiant de trace et de span que dans Tempo. `mvn verify` a validé 238 tests et le seuil JaCoCo. | Exporter les métriques vers Grafana et réaliser le dashboard de l’US15. |
+| 2026-12-18 | US15 | Export OTLP des métriques en dev et dashboard Grafana provisionné. La démo automatisée a alimenté les huit panneaux et corrélé les postbacks 201 et 404 via Tempo et Loki. `mvn clean verify` a validé 238 tests et le seuil JaCoCo. | Rejouer la démo avec le guide Grafana. |
+| 2026-12-21 | US9 | Deux exécutions ciblées ont validé les trois scénarios en HTTP sur PostgreSQL Testcontainers. Attribution `30d → 10s` : HTTP `201 → 409` pour un clic de 20 secondes. Facturation `10m → 5s` : trois HTTP 302, indicateurs `true, false, false → true, false, true`. Quota `5 → 2` : séquence `201, 200, 200 → 201, 200, 429` avec `Retry-After: 60` et une seule commission. Les six tests ciblés de configuration et limitation sont aussi passés. | Validation US9 terminée. |
+| 2026-12-21 | US10 | Revue des fichiers suivis et indexés et de l’historique accessible depuis les références et reflogs. Contrôles par motifs de clés, jetons et identifiants, comparaison locale avec les secrets de `.env` et examen des résultats. Les seules valeurs fixes relevées sont celles de PostgreSQL et SonarQube locaux et des fixtures de test. `.env` est ignoré, absent des chemins de l’historique examiné et ses secrets actuels n’ont pas été retrouvés dans les fichiers analysés. | Aucun secret de production identifié pour rotation. |
