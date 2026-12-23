@@ -4,11 +4,39 @@ services:
     environment:
       POSTGRES_DB: affiliatelink
       POSTGRES_USER: affiliatelink
-      POSTGRES_PASSWORD: affiliatelink
-    ports:
-      - "127.0.0.1:5433:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ajoute POSTGRES_PASSWORD dans .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    image: affiliatelink:local
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/affiliatelink
+      SPRING_DATASOURCE_USERNAME: affiliatelink
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Ajoute POSTGRES_PASSWORD dans .env}
+      AFFILIATELINK_JWT_SECRET: ${AFFILIATELINK_JWT_SECRET:?Ajoute AFFILIATELINK_JWT_SECRET dans .env}
+      AFFILIATE_CLICK_IP_HASH_SECRET: ${AFFILIATE_CLICK_IP_HASH_SECRET:?Ajoute AFFILIATE_CLICK_IP_HASH_SECRET dans .env}
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+    ports:
+      - "127.0.0.1:8080:8080"
+
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
 
 volumes:
   postgres_data:

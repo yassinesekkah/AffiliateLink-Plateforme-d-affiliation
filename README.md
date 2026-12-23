@@ -15,18 +15,26 @@ Le backend est organisé en monolithe modulaire avec Spring Modulith. Le module 
 
 **Stack :** Java 17, Spring Boot, Spring Modulith, Spring Data JPA, PostgreSQL, Flyway, MapStruct et Maven.
 
-## Démarrage local
+## Déploiement local avec Docker Compose
 
-Prérequis : Java 17 et Docker avec Docker Compose. Le dépôt fournit le wrapper Maven.
+Installe Docker avec Docker Compose. Copie `.env.example` vers `.env` et renseigne les trois valeurs avant de démarrer. Sous PowerShell, utilise `Copy-Item .env.example .env` si tu n’as pas encore de `.env`.
 
-```bash
-git clone https://github.com/yassinesekkah/AffiliateLink-Plateforme-d-affiliation.git
-cd AffiliateLink-Plateforme-d-affiliation
-docker compose up -d postgres
-./mvnw spring-boot:run
+| Variable | Rôle |
+| --- | --- |
+| `POSTGRES_PASSWORD` | Mot de passe partagé par PostgreSQL et la connexion Spring. |
+| `AFFILIATELINK_JWT_SECRET` | Secret de signature des JWT. |
+| `AFFILIATE_CLICK_IP_HASH_SECRET` | Secret utilisé pour le hachage des adresses IP des clics. |
+
+Les deux secrets applicatifs doivent contenir chacun au moins 32 octets encodés en Base64. Exécute `openssl rand -base64 32` séparément pour chaque valeur.
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
 ```
 
-Sous Windows (PowerShell), remplacer la dernière ligne par `.\mvnw.cmd spring-boot:run`. Le fichier [compose.yaml](compose.yaml) expose PostgreSQL sur `127.0.0.1:5433`. Si nécessaire, faire correspondre les paramètres de connexion Spring Boot (URL, utilisateur et mot de passe) à la configuration PostgreSQL locale. Ne pas commiter d’identifiants personnels.
+L’API est accessible sur `http://127.0.0.1:8080`. Spring se connecte à PostgreSQL via `postgres:5432` sur le réseau Compose. Le port de PostgreSQL reste interne à ce réseau. L’endpoint `/actuator/health/readiness` vérifie que Spring et sa connexion à la base sont prêts.
+
+`docker compose logs -f app` affiche les logs. `docker compose down` arrête les services et conserve les données dans le volume `postgres_data`.
 
 ## Essayer l’API
 
