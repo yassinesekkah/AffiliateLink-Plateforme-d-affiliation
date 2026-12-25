@@ -78,5 +78,28 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to AWS') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(
+                        credentialsId: 'aws-ssh',
+                        keyFileVariable: 'SSH_KEY',
+                        usernameVariable: 'SSH_USER'
+                    )
+                ]) {
+                    powershell '''
+                        ssh -o BatchMode=yes -o StrictHostKeyChecking=yes `
+                            -i "$env:SSH_KEY" `
+                            "$env:SSH_USER@affiliate.ysekkah.dev" `
+                            "bash ~/affiliatelink/deploy.sh build-$env:BUILD_NUMBER"
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw 'Deployment failed.'
+                        }
+                    '''
+                }
+            }
+        }
     }
 }
