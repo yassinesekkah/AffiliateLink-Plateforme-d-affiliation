@@ -5,6 +5,10 @@ pipeline {
         skipDefaultCheckout()
     }
 
+    environment {
+        DOCKER_IMAGE = 'sekkah/affiliatelink'
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -34,6 +38,44 @@ pipeline {
         stage('Archive JAR') {
             steps {
                 archiveArtifacts artifacts: 'target/*.jar', fingerprint: true
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                bat 'docker build -t %DOCKER_IMAGE%:build-%BUILD_NUMBER% .'
+            }
+        }
+
+        stage('Push Docker Image') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_TOKEN'
+                    )
+                ]) {
+                    powershell '''
+                        $image = "${env:DOCKER_IMAGE}:build-$env:BUILD_NUMBER"
+                        $dockerConfig = Join-Path ([IO.Path]::GetTempPath()) ("affiliatelink-docker-" + [guid]::NewGuid())
+                        $configFile = Join-Path $dockerConfig 'config.json'
+                        New-Item -ItemType Directory -Path $dockerConfig -ErrorAction Stop | Out-Null
+
+                        try {
+                            # Use a build-specific auth file instead of the Windows credential store.
+                            Set-Content -LiteralPath $configFile -Value '{"auths":{"https://index.docker.io/v1/":{}}}' -Encoding Ascii -ErrorAction Stop
+                            $env:DOCKER_TOKEN | docker --config $dockerConfig login --username $env:DOCKER_USER --password-stdin
+                            if ($LASTEXITCODE -ne 0) { throw 'Docker Hub login failed.' }
+
+                            docker --config $dockerConfig push $image
+                            if ($LASTEXITCODE -ne 0) { throw 'Docker image push failed.' }
+                        } finally {
+                            Remove-Item -LiteralPath $configFile -Force -ErrorAction SilentlyContinue
+                            [IO.Directory]::Delete($dockerConfig)
+                        }
+                    '''
+                }
             }
         }
     }
