@@ -1,5 +1,6 @@
 package com.affiliatelink.offer.service;
 
+import com.affiliatelink.common.CommittedCounters;
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.dto.CampaignRequest;
@@ -46,7 +47,8 @@ class CampaignServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CampaignService(offerRepository, campaignRepository, profileApi, campaignMapper, events);
+        service = new CampaignService(offerRepository, campaignRepository, profileApi, campaignMapper, events,
+                mock(CommittedCounters.class));
         offer = new Offer(10L, "Offer", "Description", "https://example.com", Niche.GAMING);
         ReflectionTestUtils.setField(offer, "id", 1L);
     }

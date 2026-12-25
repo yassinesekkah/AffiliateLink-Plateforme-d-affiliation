@@ -1,5 +1,7 @@
 package com.affiliatelink.affiliate.interceptor;
 
+import com.affiliatelink.affiliate.logging.PostbackLog;
+import com.affiliatelink.affiliate.metrics.PostbackMetrics;
 import com.affiliatelink.affiliate.service.PostbackRateLimiter;
 import com.affiliatelink.common.exception.PostbackRateLimitExceededException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -12,7 +14,10 @@ public class PostbackRateLimitInterceptor implements HandlerInterceptor {
 
     private final PostbackRateLimiter rateLimiter;
 
-    public PostbackRateLimitInterceptor(PostbackRateLimiter rateLimiter) {
+    private final PostbackMetrics metrics;
+
+    public PostbackRateLimitInterceptor(PostbackRateLimiter rateLimiter, PostbackMetrics metrics) {
+        this.metrics = metrics;
         this.rateLimiter = rateLimiter;
     }
 
@@ -36,6 +41,8 @@ public class PostbackRateLimitInterceptor implements HandlerInterceptor {
         var decision = rateLimiter.tryAcquire(advertiserId);
 
         if (!decision.allowed()) {
+            metrics.limited();
+            PostbackLog.limited(decision.retryAfterSeconds());
             throw new PostbackRateLimitExceededException(decision.retryAfterSeconds());
         }
 

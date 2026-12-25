@@ -2,6 +2,7 @@ package com.affiliatelink.affiliate.controller;
 
 import com.affiliatelink.affiliate.dto.ConversionResponse;
 import com.affiliatelink.affiliate.dto.PostbackRequest;
+import com.affiliatelink.affiliate.metrics.PostbackMetrics;
 import com.affiliatelink.affiliate.service.ConversionService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -17,7 +18,10 @@ public class PostbackController {
 
     private final ConversionService conversions;
 
-    public PostbackController(ConversionService conversions) {
+    private final PostbackMetrics metrics;
+
+    public PostbackController(ConversionService conversions, PostbackMetrics metrics) {
+        this.metrics = metrics;
         this.conversions = conversions;
     }
 
@@ -29,8 +33,11 @@ public class PostbackController {
             throw new AuthenticationCredentialsNotFoundException("Advertiser non authentifié.");
         }
 
-        var result = conversions.register(advertiserId, request);
-        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
-                .body(result.conversion());
+        try (var attempt = metrics.start()) {
+            var result = conversions.register(advertiserId, request, attempt);
+            attempt.processed(result.created());
+            return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                    .body(result.conversion());
+        }
     }
 }

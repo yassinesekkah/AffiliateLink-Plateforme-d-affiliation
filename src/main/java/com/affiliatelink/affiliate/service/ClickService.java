@@ -1,8 +1,10 @@
 package com.affiliatelink.affiliate.service;
 
+import com.affiliatelink.affiliate.config.AffiliateProperties;
 import com.affiliatelink.affiliate.entity.AffiliateClick;
 import com.affiliatelink.affiliate.repository.AffiliateClickRepository;
 import com.affiliatelink.affiliate.repository.ParticipationRepository;
+import com.affiliatelink.common.CommittedCounters;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.OfferApi;
 import org.springframework.stereotype.Service;
@@ -10,25 +12,27 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
 @Service
 public class ClickService {
 
-    private static final Duration BILLING_WINDOW = Duration.ofMinutes(10);
+    private final AffiliateProperties properties;
 
     private final ParticipationRepository participations;
     private final AffiliateClickRepository clicks;
     private final OfferApi offers;
     private final ClickIpHasher ipHasher;
     private final CommissionService commissions;
+    private final CommittedCounters counters;
 
-    public ClickService(ParticipationRepository participations,
+    public ClickService(AffiliateProperties properties, ParticipationRepository participations,
                         AffiliateClickRepository clicks,
                         OfferApi offers,
-                        ClickIpHasher ipHasher, CommissionService commissions) {
+                        ClickIpHasher ipHasher, CommissionService commissions, CommittedCounters counters) {
+        this.counters = counters;
+        this.properties = properties;
         this.participations = participations;
         this.clicks = clicks;
         this.offers = offers;
@@ -45,7 +49,7 @@ public class ClickService {
                 .orElseThrow(() -> new ResourceNotFoundException("Lien indisponible."));
 
         Instant now = Instant.now();
-        Instant cutoff = now.minus(BILLING_WINDOW);
+        Instant cutoff = now.minus(properties.getClickBillingWindow());
         String ipHash = ipHasher.hash(linkCode, ipAddress);
 
         boolean hasRecentBillableClick =
@@ -63,6 +67,7 @@ public class ClickService {
             commissions.recordBillableClick(participation.getCampaignId(), clickId);
         }
 
+        counters.increment("affiliate.clics", "facturable", Boolean.toString(billable));
         return redirect;
     }
 

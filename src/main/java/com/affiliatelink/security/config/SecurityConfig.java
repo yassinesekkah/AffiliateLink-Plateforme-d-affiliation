@@ -69,6 +69,15 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/publishers/{id}").access(adminOrProfileOwner())
                         .requestMatchers(HttpMethod.GET, "/api/publishers", "/api/advertisers").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.HEAD, "/api/publishers, /api/advertisers/").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET,
+                                "/actuator/health/liveness",
+                                "/actuator/health/readiness").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/actuator/health",
+                                "/actuator/info",
+                                "/actuator/metrics",
+                                "/actuator/metrics/*").hasRole("ADMIN")
+                        .requestMatchers("/actuator", "/actuator/**").denyAll()
                         .anyRequest().authenticated())
 
                 .exceptionHandling(errors -> errors

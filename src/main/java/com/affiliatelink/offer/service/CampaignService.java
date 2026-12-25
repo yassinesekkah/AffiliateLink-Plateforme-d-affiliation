@@ -1,5 +1,6 @@
 package com.affiliatelink.offer.service;
 
+import com.affiliatelink.common.CommittedCounters;
 import com.affiliatelink.common.exception.BusinessConflictException;
 import com.affiliatelink.common.exception.ResourceNotFoundException;
 import com.affiliatelink.offer.CampaignStopped;
@@ -51,10 +52,13 @@ public class CampaignService implements OfferApi {
     private final ProfileApi profileApi;
     private final CampaignMapper campaignMapper;
     private final ApplicationEventPublisher events;
+    private final CommittedCounters counters;
     private final Logger log = LoggerFactory.getLogger(CampaignService.class);
 
     public CampaignService(OfferRepository offerRepository, CampaignRepository campaignRepository,
-                           ProfileApi profileApi, CampaignMapper campaignMapper, ApplicationEventPublisher events) {
+                           ProfileApi profileApi, CampaignMapper campaignMapper, ApplicationEventPublisher events,
+                           CommittedCounters counters) {
+        this.counters = counters;
         this.offerRepository = offerRepository;
         this.campaignRepository = campaignRepository;
         this.profileApi = profileApi;
@@ -81,13 +85,6 @@ public class CampaignService implements OfferApi {
     private boolean isServing(Campaign campaign) {
         return campaign.getStatus() == CampaignStatus.ACTIVE
                 && profileApi.verifyAdvertiser(campaign.getOffer().getAdvertiserId()) == AdvertiserVerification.ACTIVE;
-    }
-
-    @Override
-    public Optional<String> findActiveCampaignLandingUrl(Long campaignId) {
-        return campaignRepository.findById(campaignId)
-                .filter(c -> c.getStatus() == CampaignStatus.ACTIVE)
-                .map(c -> c.getOffer().getLandingUrl());
     }
 
     @Transactional
@@ -270,14 +267,19 @@ public class CampaignService implements OfferApi {
     public void pauseAfterBudgetExhaustion(Long campaignId) {
         campaignRepository.findByIdForUpdate(campaignId)
                 .filter(campaign -> campaign.getStatus() == CampaignStatus.ACTIVE)
-                .ifPresent(campaign -> changeStatus(campaign, CampaignStatus.PAUSED));
+                .ifPresent(campaign -> pauseAutomatically(campaign, "budget_epuise"));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void pauseAfterAdvertiserSuspension(Long advertiserId) {
         for (var campaign : campaignRepository.findByOfferAdvertiserIdAndStatus(advertiserId, CampaignStatus.ACTIVE)) {
-            changeStatus(campaign, CampaignStatus.PAUSED);
+            pauseAutomatically(campaign, "advertiser_suspendu");
         }
+    }
+
+    private void pauseAutomatically(Campaign campaign, String cause) {
+        changeStatus(campaign, CampaignStatus.PAUSED);
+        counters.increment("affiliate.campagnes.pauses", "cause", cause);
     }
 
     private void changeStatus(Campaign campaign, CampaignStatus newStatus) {

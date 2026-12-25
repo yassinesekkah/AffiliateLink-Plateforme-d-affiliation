@@ -1,0 +1,11 @@
+name: affiliatelink-observability
+
+services:
+  grafana:
+    image: grafana/otel-lgtm@sha256:9fe7517699e00adb1573b52f5c6217813b1360090629e1f115e2d9f5721a53a2
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - ./observability/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/affiliatelink.yaml:ro
+      - ./observability/grafana/affiliatelink-dashboard.json:/otel-lgtm/grafana/conf/provisioning/dashboards/affiliatelink/affiliatelink-dashboard.json:ro
