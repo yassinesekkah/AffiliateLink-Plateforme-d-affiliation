@@ -63,11 +63,11 @@ pipeline {
                         New-Item -ItemType Directory -Path $dockerConfig -ErrorAction Stop | Out-Null
 
                         try {
-                            # Use a build-specific auth file instead of the Windows credential store.
-                            Set-Content -LiteralPath $configFile -Value '{"auths":{"https://index.docker.io/v1/":{}}}' -Encoding Ascii -ErrorAction Stop
-                            $env:DOCKER_TOKEN | docker --config $dockerConfig login --username $env:DOCKER_USER --password-stdin
-                            if ($LASTEXITCODE -ne 0) { throw 'Docker Hub login failed.' }
-
+                            # Authenticate the push using a temporary Docker configuration.
+                            $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($env:DOCKER_USER):$($env:DOCKER_TOKEN)"))
+                            @{ auths = @{ 'https://index.docker.io/v1/' = @{ auth = $auth } } } |
+                                ConvertTo-Json -Depth 4 -Compress |
+                                Set-Content -LiteralPath $configFile -Encoding Ascii -ErrorAction Stop
                             docker --config $dockerConfig push $image
                             if ($LASTEXITCODE -ne 0) { throw 'Docker image push failed.' }
                         } finally {
